@@ -1,0 +1,102 @@
+# ProofPay
+
+ProofPay holds a client's money and releases it when the work passes checks both sides agreed on. Everything runs in Razorpay **test mode**, so no real money moves.
+
+The plan and the reasons behind it are in [docs/BUILD_STRATEGY.md](docs/BUILD_STRATEGY.md).
+
+## How it works
+
+1. **Agree.** Gemini drafts a checklist. Client and freelancer edit it, price every item, both approve, and it locks.
+2. **Hold.** The client pays for one milestone. ProofPay records it as held.
+3. **Submit.** The freelancer submits one exact GitHub commit.
+4. **Check.** The agreed tests run in GitHub Actions. Gemini answers only the agreed questions that tests can't cover.
+5. **Fix.** Failed items go back once, with the evidence.
+6. **Settle.** After 3 days to contest, money is released in full, in part, or refunded, and the page shows why.
+
+## Run it
+
+You need Node 22 or later. You don't need any keys: without them payments are simulated and labelled that way.
+
+```bash
+npm install
+cp .env.example .env
+npx prisma dev --name proofpay --detach   # prints a postgres:// URL; put it in .env as DATABASE_URL
+npm run db:deploy
+npm run db:seed
+npm run dev                               # http://localhost:3000
+```
+
+### The ₹3,200 / ₹800 demo
+
+1. Log in as **Dana Client**, open the coffee shop job and pay ₹4,000.
+2. Switch to **Sam Freelancer** and submit "First try". Two items fail, no money moves, and one fix round is left.
+3. Submit "Only mobile still fails". The decision is ₹3,200 released and ₹800 refunded, with 3 days to contest.
+4. Click **Skip the wait**. The milestone settles.
+
+The other samples show a full release, a required item failing twice, Gemini saying fail, and an invented quote that becomes "unsure". Contest a decision, then log in as **Riley Reviewer** to set the amounts. To see the full refund, click **Pass the deadline** before submitting anything.
+
+## Connect the real services
+
+Put keys in `.env.local`. `.env.example` explains each one.
+
+| Service | What to set | Without it |
+| --- | --- | --- |
+| Razorpay test keys | `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET` | Payments and refunds are simulated |
+| RazorpayX test mode | `RAZORPAYX_ACCOUNT_NUMBER`, `RAZORPAYX_FUND_ACCOUNT_ID` | Payouts are simulated |
+| Razorpay webhook | `RAZORPAY_WEBHOOK_SECRET`, URL `/api/webhooks/razorpay` | The browser callback still works; status updates don't arrive |
+| Gemini | `GEMINI_API_KEY` | Drafts come from a template; new questions go to a person |
+| GitHub checks | `GITHUB_CHECKS_REPO`, `GITHUB_CHECKS_TOKEN` | Only the bundled samples can be submitted |
+| Deadlines | `CRON_SECRET`, and a scheduler calling `POST /api/cron/deadlines` | Deadlines pass only through the demo buttons |
+
+`/spike` runs one ₹4,000 payment, one ₹800 refund and one ₹3,200 payout, and shows their Razorpay IDs. It's off in production unless `ENABLE_SPIKE=true`.
+
+GitHub checks need this repo on GitHub with `.github/workflows/check.yml` on the default branch. `npm run samples:export -- <folder>` writes the samples to disk so you can push a good and a broken one as test repos.
+
+## Where things are
+
+| File | Job |
+| --- | --- |
+| `src/lib/decide.ts` | The payment rules. Pure: no network, database, AI or dates |
+| `src/lib/payments.ts` | Every Razorpay call, and signature checks |
+| `src/lib/reviewer.ts`, `answers.ts` | Every Gemini call, and the check that its quotes are real |
+| `src/server/workflow.ts` | Moves a milestone through its states |
+| `src/server/checks/` | Starts GitHub Actions and reads results; runs bundled samples |
+| `checks/harness.cjs`, `.github/workflows/check.yml` | What runs on GitHub's machine |
+
+`DRAFT → AGREED → FUNDED → CHECKING → FIX_NEEDED, CLIENT_REVIEW or HUMAN_REVIEW → SETTLED`
+
+### Why a payment can't happen twice
+
+- One decision per milestone can carry the idempotency key, and it's saved before Razorpay is called.
+- Payouts and refunds send a fixed key per milestone, so Razorpay ignores a repeated request.
+- The ledger allows one held, one released and one refunded entry per milestone.
+- If a step fails halfway, "Finish the payment" repeats only the missing step.
+
+### Webhooks
+
+The signature is checked over the raw body. The event ID is saved in the same transaction as its effect, so a repeat does nothing and a crash lets Razorpay deliver it again. If the payment webhook never arrives, the browser callback records the payment.
+
+## Tests
+
+```bash
+npm run test:unit   # rules, quotes, payments, checks; no database
+npm test            # adds the full loop. It resets the jobs in DATABASE_URL!
+npm run typecheck
+npm run lint
+```
+
+## Known limits
+
+- **Login is for demos only.** Three seeded users, no passwords.
+- **Submitted code can fake its own test results**, because it runs in the same process as the tests. A person can review, and the client can contest.
+- **Passed stays passed.** Gemini isn't asked again about an item it passed in round 1, so round 2 could break it unnoticed. Tests always rerun in full.
+- **If both the callback and the webhook are lost**, a paid order isn't picked up automatically.
+- **A payout Razorpay later reverses** is shown on the milestone but has to be fixed by hand.
+
+## Before real money
+
+Holding client money needs legal advice and a licensed payment partner. It would also need real accounts and login, identity checks on both sides, automatic reconciliation with Razorpay, and checks that submitted code can't tamper with.
+
+## License
+
+MIT. See `LICENSE`.

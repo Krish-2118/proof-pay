@@ -1,0 +1,366 @@
+// ProofPay data model. All money is stored in paise, as integers.
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Role {
+  CLIENT
+  FREELANCER
+  REVIEWER
+}
+
+enum JobStatus {
+  DRAFT // checklist being edited
+  AGREED // both sides approved; the checklist is locked
+  COMPLETE
+}
+
+enum MilestoneStatus {
+  DRAFT
+  AGREED // checklist locked, waiting for the client to pay
+  FUNDED // money held, waiting for a submission
+  CHECKING // tests and Gemini questions are running
+  FIX_NEEDED // round 1 failed something; one more submission allowed
+  CLIENT_REVIEW // decided; either side can contest for 3 days
+  HUMAN_REVIEW // a person decides
+  SETTLED // terminal
+}
+
+enum CheckType {
+  TEST
+  AI
+}
+
+enum ResultStatus {
+  PASS
+  FAIL
+  UNSURE
+}
+
+enum PaymentStatus {
+  CREATED // Razorpay order exists, not paid yet
+  CAPTURED
+}
+
+enum LedgerType {
+  HELD
+  RELEASED
+  REFUNDED
+}
+
+enum DecisionAction {
+  RELEASE
+  PARTIAL
+  REFUND
+  FIX_NEEDED
+  HUMAN_REVIEW
+}
+
+enum ChangeOrderStatus {
+  IN_SCOPE // covered by the locked checklist, no new money
+  DRAFT // out of scope, priced, waiting for both approvals
+  APPROVED // both approved; it now has its own milestone
+  REJECTED
+}
+
+enum DisputeStatus {
+  OPEN
+  RESOLVED
+}
+
+model User {
+  id        String   @id @default(cuid())
+  email     String   @unique
+  name      String
+  role      Role
+  createdAt DateTime @default(now())
+
+  clientJobs     Job[]        @relation("ClientJobs")
+  freelancerJobs Job[]        @relation("FreelancerJobs")
+  approvals      Approval[]
+  submissions    Submission[]
+  disputesOpened Dispute[]    @relation("DisputeOpenedBy")
+  disputesClosed Dispute[]    @relation("DisputeResolvedBy")
+}
+
+model Job {
+  id           String    @id @default(cuid())
+  title        String
+  description  String
+  status       JobStatus @default(DRAFT)
+  clientId     String
+  freelancerId String
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  client       User          @relation("ClientJobs", fields: [clientId], references: [id])
+  freelancer   User          @relation("FreelancerJobs", fields: [freelancerId], references: [id])
+  milestones   Milestone[]
+  approvals    Approval[]
+  changeOrders ChangeOrder[]
+}
+
+model Milestone {
+  id              String          @id @default(cuid())
+  jobId           String
+  position        Int
+  title           String
+  /// Always the sum of the checklist item amounts.
+  amountPaise     Int
+  status          MilestoneStatus @default(DRAFT)
+  /// Agreed test file. ProofPay supplies it, so a freelancer can't edit it.
+  testCode        String          @default("")
+  /// Days to deliver, counted from the moment the money is held.
+  deadlineDays    Int             @default(7)
+  deadlineAt      DateTime?
+  /// End of the contest window while in CLIENT_REVIEW.
+  reviewEndsAt    DateTime?
+  changeOrderId   String?         @unique
+  /// Set once, just before the first Razorpay call. After this nobody can contest.
+  settleStartedAt DateTime?
+  /// Short lease so two requests never run the same settlement side by side.
+  settlingUntil   DateTime?
+  settledAt       DateTime?
+  createdAt       DateTime        @default(now())
+
+  job         Job             @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  changeOrder ChangeOrder?    @relation(fields: [changeOrderId], references: [id])
+  items       ChecklistItem[]
+  payment     Payment?
+  ledger      LedgerEntry[]
+  submissions Submission[]
+  decisions   Decision[]
+  disputes    Dispute[]
+  calls       PaymentCall[]
+
+  @@unique([jobId, position])
+  @@index([status])
+}
+
+model ChecklistItem {
+  id          String    @id @default(cuid())
+  milestoneId String
+  position    Int
+  text        String
+  required    Boolean
+  check       CheckType
+  /// TEST: name of the test in testCode. AI: comma-separated files Gemini may read.
+  target      String
+  /// AI items only: the fixed question Gemini answers.
+  question    String    @default("")
+  amountPaise Int
+
+  milestone Milestone     @relation(fields: [milestoneId], references: [id], onDelete: Cascade)
+  results   CheckResult[]
+}
+
+/// Who approved the checklist (or a change order), when, and for which exact version.
+model Approval {
+  id            String   @id @default(cuid())
+  jobId         String
+  changeOrderId String?
+  userId        String
+  role          Role
+  /// sha256 of everything both sides agreed. Any edit clears the approvals.
+  contractHash  String
+  createdAt     DateTime @default(now())
+
+  job         Job          @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  changeOrder ChangeOrder? @relation(fields: [changeOrderId], references: [id], onDelete: Cascade)
+  user        User         @relation(fields: [userId], references: [id])
+}
+
+/// One Razorpay order per milestone.
+model Payment {
+  id                String        @id @default(cuid())
+  milestoneId       String        @unique
+  mode              String // "test" | "simulated"
+  status            PaymentStatus @default(CREATED)
+  amountPaise       Int
+  razorpayOrderId   String        @unique
+  razorpayPaymentId String?       @unique
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+
+  milestone Milestone @relation(fields: [milestoneId], references: [id], onDelete: Cascade)
+}
+
+/// Held = released + refunded, once a milestone is settled.
+/// The unique key means each kind of movement can be recorded only once.
+model LedgerEntry {
+  id             String     @id @default(cuid())
+  milestoneId    String
+  type           LedgerType
+  amountPaise    Int
+  /// pay_..., pout_... or rfnd_...
+  razorpayId     String     @unique
+  mode           String // "test" | "simulated"
+  /// Latest status Razorpay reported for this movement.
+  providerStatus String
+  createdAt      DateTime   @default(now())
+
+  milestone Milestone @relation(fields: [milestoneId], references: [id], onDelete: Cascade)
+
+  @@unique([milestoneId, type])
+}
+
+/// Every Razorpay API call, with the IDs it touched.
+model PaymentCall {
+  id             String   @id @default(cuid())
+  milestoneId    String?
+  action         String // create_order | fetch_payment | capture | payout | refund
+  method         String
+  path           String
+  idempotencyKey String?
+  httpStatus     Int
+  ok             Boolean
+  mode           String
+  status         String?
+  ids            Json
+  error          String?
+  createdAt      DateTime @default(now())
+
+  milestone Milestone? @relation(fields: [milestoneId], references: [id], onDelete: Cascade)
+}
+
+/// Razorpay event IDs already handled, so a repeated webhook does nothing.
+model WebhookEvent {
+  id        String   @id
+  type      String
+  createdAt DateTime @default(now())
+}
+
+model Submission {
+  id           String    @id @default(cuid())
+  milestoneId  String
+  freelancerId String
+  round        Int
+  source       String // "github" | "sample"
+  repoUrl      String
+  commitSha    String
+  note         String    @default("")
+  /// GitHub Actions run that checked this commit.
+  runId        String?
+  runUrl       String?
+  /// Test results once they are fetched, so they are never fetched twice.
+  testRun      Json?
+  /// Why checks are still waiting, shown to both sides.
+  waitingFor   String    @default("")
+  /// Only one request collects results at a time.
+  leaseUntil   DateTime?
+  checksDoneAt DateTime?
+  createdAt    DateTime  @default(now())
+
+  milestone  Milestone     @relation(fields: [milestoneId], references: [id], onDelete: Cascade)
+  freelancer User          @relation(fields: [freelancerId], references: [id])
+  results    CheckResult[]
+  decisions  Decision[]
+
+  @@unique([milestoneId, round])
+}
+
+model CheckResult {
+  id           String       @id @default(cuid())
+  submissionId String
+  itemId       String
+  status       ResultStatus
+  /// Anything else Gemini noticed. Shown separately; never affects money.
+  suggestion   String       @default("")
+  createdAt    DateTime     @default(now())
+
+  submission Submission    @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+  item       ChecklistItem @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  evidence   Evidence?
+
+  @@unique([submissionId, itemId])
+}
+
+model Evidence {
+  id            String   @id @default(cuid())
+  checkResultId String   @unique
+  kind          String // test_output | ai_quote | file_check
+  summary       String
+  detail        String   @default("")
+  /// file:line the evidence points at
+  location      String   @default("")
+  createdAt     DateTime @default(now())
+
+  checkResult CheckResult @relation(fields: [checkResultId], references: [id], onDelete: Cascade)
+}
+
+/// Reviewer answers saved by commit and question, so nothing is asked twice.
+model ReviewerAnswer {
+  id           String       @id @default(cuid())
+  commitSha    String
+  questionHash String
+  status       ResultStatus
+  file         String       @default("")
+  line         Int          @default(0)
+  quote        String       @default("")
+  explanation  String       @default("")
+  suggestion   String       @default("")
+  /// The model name, or "prepared" for the bundled demo answers.
+  source       String
+  createdAt    DateTime     @default(now())
+
+  @@unique([commitSha, questionHash])
+}
+
+model Decision {
+  id             String         @id @default(cuid())
+  milestoneId    String
+  submissionId   String?
+  action         DecisionAction
+  releasePaise   Int
+  refundPaise    Int
+  /// ChecklistItem ids that caused this decision.
+  itemIds        Json
+  reason         String
+  /// "rules" or the reviewer's user id
+  decidedBy      String
+  /// Set on the one decision that moves money, before calling Razorpay.
+  idempotencyKey String?        @unique
+  createdAt      DateTime       @default(now())
+
+  milestone  Milestone   @relation(fields: [milestoneId], references: [id], onDelete: Cascade)
+  submission Submission? @relation(fields: [submissionId], references: [id])
+}
+
+model ChangeOrder {
+  id          String            @id @default(cuid())
+  jobId       String
+  request     String
+  status      ChangeOrderStatus
+  verdict     String
+  title       String            @default("")
+  amountPaise Int               @default(0)
+  /// Drafted milestone, same shape as the contract editor uses.
+  draft       Json?
+  createdAt   DateTime          @default(now())
+
+  job       Job        @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  milestone Milestone?
+  approvals Approval[]
+}
+
+model Dispute {
+  id           String        @id @default(cuid())
+  milestoneId  String
+  openedById   String?
+  reason       String
+  status       DisputeStatus @default(OPEN)
+  resolution   String?
+  resolvedById String?
+  createdAt    DateTime      @default(now())
+  resolvedAt   DateTime?
+
+  milestone  Milestone @relation(fields: [milestoneId], references: [id], onDelete: Cascade)
+  openedBy   User?     @relation("DisputeOpenedBy", fields: [openedById], references: [id])
+  resolvedBy User?     @relation("DisputeResolvedBy", fields: [resolvedById], references: [id])
+}

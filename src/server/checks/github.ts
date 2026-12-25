@@ -1,0 +1,105 @@
+import "server-only";
+import { strFromU8, unzipSync } from "fflate";
+import { isSafePath } from "../contract-types";
+import { TestRunSchema, type TestRun } from "./types";
+
+/**
+ * Freelancer submissions are checked in GitHub Actions, never in this app.
+ * ProofPay starts .github/workflows/check.yml and later reads the results
+ * artifact itself, so nobody can send in results of their own.
+ */
+
+const API = "https://api.github.com";
+const MAX_FILE = 200_000;
+
+export class GithubError extends Error {}
+
+export const githubEnabled = () => Boolean(process.env.GITHUB_CHECKS_REPO && process.env.GITHUB_CHECKS_TOKEN);
+
+async function gh(path: string, init: RequestInit = {}) {
+  const token = process.env.GITHUB_CHECKS_TOKEN;
+  try {
+    return await fetch(API + path, {
+      ...init,
+      headers: { Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+      cache: "no-store",
+      signal: AbortSignal.timeout(20_000),
+    });
+  } catch (e) {
+    throw new GithubError(`GitHub did not answer: ${String(e)}`);
+  }
+}
+
+export function parseRepoUrl(url: string) {
+  const m = /^https:\/\/github\.com\/([A-Za-z0-9-]{1,39})\/([A-Za-z0-9._-]{1,100}?)(?:\.git)?\/?$/.exec(url.trim());
+  return m && !/^\.+$/.test(m[2]) ? `${m[1]}/${m[2]}` : null;
+}
+
+/** Turns a commit, tag or branch into the one exact commit hash we check and save. */
+export async function resolveCommit(repo: string, ref: string) {
+  const res = await gh(`/repos/${repo}/commits/${encodeURIComponent(ref)}`);
+  if (res.status === 404 || res.status === 422) throw new GithubError("That commit wasn't found. The repo must be public.");
+  if (!res.ok) throw new GithubError(`GitHub answered HTTP ${res.status}`);
+  const { sha } = (await res.json()) as { sha: string };
+  if (!/^[0-9a-f]{40}$/.test(sha)) throw new GithubError("GitHub returned an unexpected commit hash");
+  return sha;
+}
+
+export async function startRun(p: { submissionId: string; repo: string; commit: string; testCode: string }) {
+  const res = await gh(`/repos/${process.env.GITHUB_CHECKS_REPO}/actions/workflows/check.yml/dispatches`, {
+    method: "POST",
+    body: JSON.stringify({
+      ref: process.env.GITHUB_CHECKS_REF || "main",
+      return_run_details: true,
+      inputs: { submission_id: p.submissionId, repo: p.repo, commit: p.commit, tests_b64: Buffer.from(p.testCode).toString("base64") },
+    }),
+  });
+  if (!res.ok) throw new GithubError(`GitHub could not start the checks (HTTP ${res.status})`);
+  const run = res.status === 200 ? ((await res.json()) as { workflow_run_id?: number; html_url?: string }) : {};
+  if (!run.workflow_run_id) throw new GithubError("GitHub started the checks but returned no run ID");
+  return { runId: String(run.workflow_run_id), runUrl: run.html_url ?? "" };
+}
+
+/** Results of a finished run, "running", or null if it finished without usable results. */
+export async function fetchRun(runId: string): Promise<TestRun | "running" | null> {
+  const base = `/repos/${process.env.GITHUB_CHECKS_REPO}/actions`;
+  const res = await gh(`${base}/runs/${runId}`);
+  if (!res.ok) throw new GithubError(`GitHub answered HTTP ${res.status}`);
+  if (((await res.json()) as { status: string }).status !== "completed") return "running";
+
+  const list = await gh(`${base}/runs/${runId}/artifacts`);
+  if (!list.ok) throw new GithubError(`GitHub answered HTTP ${list.status}`);
+  const { artifacts } = (await list.json()) as { artifacts: { id: number; name: string; size_in_bytes: number }[] };
+  const found = artifacts.find((a) => a.name === "results");
+  if (!found || found.size_in_bytes > 1_000_000) return null;
+  const zip = await gh(`${base}/artifacts/${found.id}/zip`);
+  if (!zip.ok) throw new GithubError(`GitHub answered HTTP ${zip.status}`);
+  return readResults(new Uint8Array(await zip.arrayBuffer()));
+}
+
+/** The zip came from a machine that ran untrusted code, so read one small file and nothing else. */
+export function readResults(zip: Uint8Array): TestRun | null {
+  try {
+    const file = unzipSync(zip, { filter: (f) => f.name === "results.json" && f.originalSize <= 1_000_000 })["results.json"];
+    return TestRunSchema.parse(JSON.parse(strFromU8(file)));
+  } catch {
+    return null;
+  }
+}
+
+/** Reads only the files a question names, at the exact commit. Missing files are left out. */
+export async function fetchFiles(repo: string, commit: string, paths: string[]) {
+  const files: Record<string, string> = {};
+  for (const p of paths.filter(isSafePath)) {
+    let res: Response;
+    try {
+      res = await fetch(`https://raw.githubusercontent.com/${repo}/${commit}/${p.split("/").map(encodeURIComponent).join("/")}`, { cache: "no-store", signal: AbortSignal.timeout(20_000) });
+    } catch (e) {
+      throw new GithubError(`GitHub did not answer: ${String(e)}`);
+    }
+    if (res.status === 404) continue;
+    if (!res.ok) throw new GithubError(`GitHub answered HTTP ${res.status}`);
+    files[p] = (await res.text()).slice(0, MAX_FILE);
+  }
+  return files;
+}

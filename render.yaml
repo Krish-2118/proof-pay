@@ -1,0 +1,48 @@
+# Render Blueprint: one web service + one Postgres database.
+# Deploy: Render dashboard > New > Blueprint > pick this repo.
+services:
+  - type: web
+    name: proofpay
+    runtime: node
+    plan: free
+    buildCommand: npm ci && npm run build
+    preDeployCommand: npx prisma migrate deploy && npm run db:seed:if-empty
+    startCommand: npm start
+    healthCheckPath: /
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: DATABASE_URL
+        fromDatabase:
+          name: proofpay-db
+          property: connectionString
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: CRON_SECRET
+        generateValue: true
+      - key: RAZORPAY_KEY_ID
+        sync: false
+      - key: RAZORPAY_KEY_SECRET
+        sync: false
+      - key: RAZORPAY_WEBHOOK_SECRET
+        sync: false
+      - key: RAZORPAYX_ACCOUNT_NUMBER
+        sync: false
+      - key: RAZORPAYX_FUND_ACCOUNT_ID
+        sync: false
+      - key: RAZORPAYX_SIMULATE
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GITHUB_CHECKS_REPO
+        sync: false
+      - key: GITHUB_CHECKS_TOKEN
+        sync: false
+      - key: NEXT_PUBLIC_GITHUB_URL
+        sync: false
+      - key: NEXT_PUBLIC_DEMO_VIDEO_ID
+        sync: false
+
+databases:
+  - name: proofpay-db
+    plan: free

@@ -1,0 +1,73 @@
+# Runs the agreed tests against one exact commit of a freelancer's repo.
+# ProofPay starts this with the GitHub API and reads the results artifact itself.
+#
+# The submitted code is untrusted: read-only token that is never written to disk,
+# no secrets, and a throwaway machine with a 10-minute limit. Inputs reach the
+# shell only through env, never through ${{ }} inside a script.
+name: Check a submission
+run-name: Check ${{ inputs.submission_id }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      submission_id:
+        required: true
+      repo:
+        description: owner/name of the freelancer's public repo
+        required: true
+      commit:
+        description: full 40-character commit hash
+        required: true
+      tests_b64:
+        description: the agreed test file, base64
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Get ProofPay's test harness
+        uses: actions/checkout@v4
+        with:
+          path: proofpay
+          sparse-checkout: checks
+          persist-credentials: false
+
+      - name: Get the submitted commit
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.repo }}
+          ref: ${{ inputs.commit }}
+          path: submission
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Add the agreed tests (replacing anything already there)
+        env:
+          TESTS_B64: ${{ inputs.tests_b64 }}
+        run: |
+          rm -rf submission/.proofpay
+          mkdir submission/.proofpay
+          printf '%s' "$TESTS_B64" | base64 -d > submission/.proofpay/milestone.test.cjs
+
+      - name: Install dependencies, without install scripts
+        working-directory: submission
+        run: if [ -f package-lock.json ]; then npm ci --ignore-scripts --no-audit --no-fund; fi
+
+      - name: Run the tests
+        run: node proofpay/checks/harness.cjs submission/.proofpay/milestone.test.cjs results.json
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: results
+          path: results.json
+          if-no-files-found: ignore
+          retention-days: 14
