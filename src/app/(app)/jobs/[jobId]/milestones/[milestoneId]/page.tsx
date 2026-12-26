@@ -21,6 +21,9 @@ import { reviewerEnabled } from "@/lib/reviewer";
 import { DecisionTrail } from "@/components/app/DecisionTrail";
 import { askForSuggestions, completePayment, retrySettlement, simulatePayment, skipWait, startPayment } from "@/app/actions";
 
+/** Without the image itself: the page only needs the link. */
+const SHOT = { select: { id: true, itemId: true, width: true } };
+
 export const metadata: Metadata = { title: "Milestone" };
 
 export default async function MilestonePage({ params }: PageProps<"/jobs/[jobId]/milestones/[milestoneId]">) {
@@ -31,11 +34,11 @@ export default async function MilestonePage({ params }: PageProps<"/jobs/[jobId]
       where: { id: milestoneId },
       include: {
         job: true,
-        items: { orderBy: { position: "asc" }, include: { updates: { orderBy: { createdAt: "desc" }, include: { feedback: { orderBy: { createdAt: "asc" }, include: { user: true } } } } } },
+        items: { orderBy: { position: "asc" }, include: { updates: { orderBy: { createdAt: "desc" }, include: { screenshots: SHOT, feedback: { orderBy: { createdAt: "asc" }, include: { user: true } } } } } },
         ledger: { orderBy: { createdAt: "asc" } },
         decisions: { orderBy: { createdAt: "desc" } },
         calls: { orderBy: { createdAt: "asc" } },
-        submissions: { orderBy: { round: "desc" }, include: { results: { include: { evidence: true } } } },
+        submissions: { orderBy: { round: "desc" }, include: { screenshots: SHOT, results: { include: { evidence: true } } } },
       },
     }),
     db.user.findMany({ select: { id: true, name: true } }),
@@ -177,7 +180,7 @@ export default async function MilestonePage({ params }: PageProps<"/jobs/[jobId]
                 <ul style={{ margin: "8px 0 0", paddingLeft: 18 }}>
                   {failed.map((i) => (
                     <li key={i.id}>
-                      {i.text} ({inr(i.amountPaise)}). <span className="notice">{latest?.results.find((r) => r.itemId === i.id)?.evidence?.detail || latest?.results.find((r) => r.itemId === i.id)?.evidence?.summary}</span>
+                      {i.text} ({inr(i.amountPaise)}). <span className="notice">{(latest?.results.find((r) => r.itemId === i.id)?.evidence?.detail || latest?.results.find((r) => r.itemId === i.id)?.evidence?.summary)?.replaceAll("\n", "; ")}</span>
                     </li>
                   ))}
                 </ul>

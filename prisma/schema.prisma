@@ -35,6 +35,7 @@ enum MilestoneStatus {
 enum CheckType {
   TEST
   AI
+  BROWSER // plain steps, followed in real Chrome at three sizes
 }
 
 enum ResultStatus {
@@ -175,11 +176,12 @@ model ChecklistItem {
   question    String    @default("")
   amountPaise Int
 
-  milestone  Milestone     @relation(fields: [milestoneId], references: [id], onDelete: Cascade)
-  results    CheckResult[]
-  updates    ItemUpdate[]
-  claims     ClaimItem[]
-  suggestion Suggestion?
+  milestone   Milestone     @relation(fields: [milestoneId], references: [id], onDelete: Cascade)
+  results     CheckResult[]
+  updates     ItemUpdate[]
+  claims      ClaimItem[]
+  suggestion  Suggestion?
+  screenshots Screenshot[]
 }
 
 /// Work in progress on one item: a commit, a demo link, or both. Never affects money.
@@ -197,10 +199,30 @@ model ItemUpdate {
   checkDetail String        @default("")
   createdAt   DateTime      @default(now())
 
-  item     ChecklistItem  @relation(fields: [itemId], references: [id], onDelete: Cascade)
-  feedback ItemFeedback[]
+  item        ChecklistItem  @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  feedback    ItemFeedback[]
+  screenshots Screenshot[]
 
   @@index([itemId, createdAt])
+}
+
+/// What a browser check saw. Kept here because GitHub deletes its copy after 14 days.
+/// Belongs to a submission or to a progress update, never both.
+model Screenshot {
+  id           String   @id @default(cuid())
+  itemId       String
+  submissionId String?
+  updateId     String?
+  width        Int
+  image        Bytes
+  createdAt    DateTime @default(now())
+
+  item       ChecklistItem @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  submission Submission?   @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+  update     ItemUpdate?   @relation(fields: [updateId], references: [id], onDelete: Cascade)
+
+  @@unique([submissionId, itemId, width])
+  @@unique([updateId, width])
 }
 
 model ItemFeedback {
@@ -312,10 +334,11 @@ model Submission {
   checksDoneAt DateTime?
   createdAt    DateTime  @default(now())
 
-  milestone  Milestone     @relation(fields: [milestoneId], references: [id], onDelete: Cascade)
-  freelancer User          @relation(fields: [freelancerId], references: [id])
-  results    CheckResult[]
-  decisions  Decision[]
+  milestone   Milestone     @relation(fields: [milestoneId], references: [id], onDelete: Cascade)
+  freelancer  User          @relation(fields: [freelancerId], references: [id])
+  results     CheckResult[]
+  decisions   Decision[]
+  screenshots Screenshot[]
 
   @@unique([milestoneId, round])
 }

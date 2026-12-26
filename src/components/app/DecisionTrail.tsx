@@ -1,4 +1,5 @@
-import { ACTION, dateTime, inr } from "@/lib/format";
+import { ACTION, checkedBy, dateTime, inr } from "@/lib/format";
+import { Shots, type Shot } from "./Shots";
 
 interface TrailProps {
   milestone: {
@@ -9,6 +10,7 @@ interface TrailProps {
   };
   submission: {
     round: number;
+    screenshots: Shot[];
     results: { itemId: string; status: string; suggestion: string; evidence: { summary: string; detail: string; location: string } | null }[];
   } | null;
   decision: { action: string; releasePaise: number; refundPaise: number; itemIds: unknown; reason: string; decidedBy: string; idempotencyKey: string | null; createdAt: Date } | null;
@@ -56,7 +58,7 @@ export function DecisionTrail({ milestone, submission, decision, ledger, decider
                   <td style={{ ...line, width: "34%" }}>
                     <div style={{ fontWeight: 600 }}>{it.text}</div>
                     <div className="mono-xs pmute">
-                      {it.required ? "Required" : "Optional"} · {it.check === "TEST" ? it.target : `Gemini: ${it.question}`}
+                      {it.required ? "Required" : "Optional"} · {checkedBy(it)}
                     </div>
                   </td>
                   <td style={line}>
@@ -65,6 +67,7 @@ export function DecisionTrail({ milestone, submission, decision, ledger, decider
                       {ev && <div>{ev.summary}</div>}
                       {ev?.detail && <div style={{ whiteSpace: "pre-wrap" }}>{ev.detail}</div>}
                       {ev?.location && <div className="pmute">{ev.location}</div>}
+                      <Shots shots={submission?.screenshots.filter((s) => s.itemId === it.id) ?? []} itemText={it.text} failed={r?.status === "FAIL"} />
                       {r?.suggestion && <div className="pmute" style={{ marginTop: 6 }}>Suggestion, doesn&apos;t affect payment: {r.suggestion}</div>}
                     </div>
                   </td>

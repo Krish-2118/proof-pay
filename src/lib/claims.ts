@@ -4,7 +4,7 @@
  * A claim opens only the items it names. Every other item keeps the result it
  * already has, so a dispute over ₹800 can't freeze or change the other ₹3,200.
  */
-export type ReviewItem = { id: string; text?: string; required: boolean; check: "TEST" | "AI"; amountPaise: number; status: "PASS" | "FAIL" | "UNSURE" };
+export type ReviewItem = { id: string; text?: string; required: boolean; check: "TEST" | "AI" | "BROWSER"; amountPaise: number; status: "PASS" | "FAIL" | "UNSURE" };
 /** `itemIds` can be empty only for a serious problem. */
 export type Claim = { serious: boolean; itemIds: string[] };
 export type Side = "CLIENT" | "FREELANCER";

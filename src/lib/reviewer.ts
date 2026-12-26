@@ -122,8 +122,8 @@ const SUGGEST_SYSTEM = `You help a human reviewer with ONE item of a signed free
 /** Advice for a reviewer about one item. Throws RetryLater when Gemini is unavailable. */
 export async function suggestOutcome(c: Case, ask: AskGemini = askGemini): Promise<CheckedSuggestion> {
   const material = [
-    `=== Agreed item ===\n${c.item.text}${c.item.question ? `\nAgreed question: ${c.item.question}` : ""}`,
-    `=== Automatic result: ${c.result.status} (${c.item.check === "TEST" ? "agreed test" : "Gemini's earlier answer"}) ===\n${c.result.evidence || "No evidence"}`,
+    `=== Agreed item ===\n${c.item.text}${c.item.question ? `\nAgreed ${c.item.check === "BROWSER" ? "browser steps" : "question"}: ${c.item.question}` : ""}`,
+    `=== Automatic result: ${c.result.status} (${c.item.check === "TEST" ? "agreed test" : c.item.check === "BROWSER" ? "agreed steps, followed in a real browser at three sizes" : "Gemini's earlier answer"}) ===\n${c.result.evidence || "No evidence"}`,
     ...Object.entries(c.files).map(([name, body]) => `=== File ${name} ===\n${body.slice(0, 30_000)}`),
     ...c.statements.map((s) => `=== Claim by the ${s.by} ===\n${s.reason}\nProof: ${s.proof}\nReply from the other side: ${s.reply || "(none)"}`),
   ].join("\n\n");
@@ -155,7 +155,7 @@ const MILESTONE_JSON_SCHEMA = {
         properties: {
           text: { type: "string" },
           required: { type: "boolean" },
-          check: { type: "string", enum: ["TEST", "AI"] },
+          check: { type: "string", enum: ["TEST", "BROWSER", "AI"] },
           target: { type: "string" },
           question: { type: "string" },
           amountPaise: { type: "integer" },
@@ -169,7 +169,8 @@ const MILESTONE_JSON_SCHEMA = {
 
 const DRAFT_RULES = `Checklist rules:
 - Every item must be checkable. Prefer check "TEST": target is the exact name of a test in testCode, question is "".
-- Use check "AI" only for what tests can't cover. target is 1 to 5 file paths separated by commas. question is one specific yes/no question, such as "Does the README explain how to run the project?". Never ask about general quality, beauty or security.
+- Use check "BROWSER" for what a visitor sees or does on a page: layout on phones, forms, buttons. target is the page, such as "/" or "public/index.html". question holds the steps, one per line, in exactly these forms: fits the screen / see "text" / don't see "text" / click "text" / type "text" into "field label" / open "/page". Include at least one of: fits the screen, see, don't see. At most 15 steps.
+- Use check "AI" only for what tests and browser steps can't cover. target is 1 to 5 file paths separated by commas. question is one specific yes/no question, such as "Does the README explain how to run the project?". Never ask about general quality, beauty or security.
 - required means the work is useless without it. amountPaise is what the item is worth, in paise (₹1 = 100).
 - testCode is one CommonJS file for Node 22, saved as .proofpay/milestone.test.cjs inside the project. Two globals exist: test(name, async () => {...}) and assert (node:assert/strict). Load the project with relative paths such as require("../app.js"). Name tests in double quotes, starting with test_. No packages, no network, under 3 seconds each.`;
 

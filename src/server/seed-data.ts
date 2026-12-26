@@ -5,7 +5,7 @@
 import type { PrismaClient } from "@/generated/prisma/client";
 import { contractHash } from "./contract-hash";
 import { milestoneTotal } from "./contract-types";
-import { DEMO_JOBS, ORDERING, SAMPLES } from "./demo/coffee-shop";
+import { DEMO_JOBS, ORDERING, SAMPLES, type Sample } from "./demo/coffee-shop";
 import { checkAnswer, questionHash } from "@/lib/answers";
 
 export const DEMO_USERS = [
@@ -54,11 +54,13 @@ export async function seedDemo(db: PrismaClient) {
   }
 
   // Saved answers for the sample commits. They go through the same quote check as Gemini's.
-  const q = ORDERING.items.find((i) => i.check === "AI")!;
-  for (const s of SAMPLES) {
-    const key = { commitSha: s.commitSha, questionHash: questionHash(q) };
-    const answer = checkAnswer(s.answer, s.files, "prepared");
-    await db.reviewerAnswer.upsert({ where: { commitSha_questionHash: key }, create: { ...key, ...answer }, update: answer });
-  }
+  for (const s of SAMPLES) await savePreparedAnswer(db, s);
   return { jobIds };
+}
+
+/** Lets a sample work without a Gemini key, and lets the invented quote be shown on purpose. */
+export async function savePreparedAnswer(db: PrismaClient, s: Sample) {
+  const key = { commitSha: s.commitSha, questionHash: questionHash(ORDERING.items.find((i) => i.check === "AI")!) };
+  const answer = checkAnswer(s.answer, s.files, "prepared");
+  await db.reviewerAnswer.upsert({ where: { commitSha_questionHash: key }, create: { ...key, ...answer }, update: answer });
 }

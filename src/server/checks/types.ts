@@ -8,3 +8,24 @@ export const TestRunSchema = z.object({
     .max(200),
 });
 export type TestRun = z.infer<typeof TestRunSchema>;
+
+/** Shape of browser.json, from the machine that opened the site in Chrome. */
+export const BrowserRunSchema = z.object({
+  results: z.array(z.object({ id: z.string().max(50), passed: z.boolean(), ms: z.number(), error: z.string().max(1000).optional() })).max(20),
+});
+export type BrowserRun = z.infer<typeof BrowserRunSchema>;
+export type Shot = { itemId: string; width: number; image: Uint8Array<ArrayBuffer> };
+export type FinishedRun = { run: TestRun | null; shots: Shot[] };
+
+/** Browser results are saved next to the test results, under a name no test can have. */
+export const browserName = (itemId: string) => `browser:${itemId}`;
+const isBrowserName = (name: string) => name.startsWith(browserName(""));
+
+/** The test machine ran submitted code, so anything there that claims to be a browser result is dropped. */
+export function mergeRuns(tests: TestRun | null, browser: BrowserRun | null): TestRun | null {
+  if (!tests && !browser) return null;
+  return {
+    loadError: tests?.loadError ?? null,
+    results: [...(tests?.results ?? []).filter((r) => !isBrowserName(r.name)), ...(browser?.results ?? []).map(({ id, ...r }) => ({ name: browserName(id), ...r }))],
+  };
+}

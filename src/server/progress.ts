@@ -4,12 +4,12 @@ import { db } from "./db";
 import type { SessionUser } from "./auth";
 import { fail, milestoneFor } from "./access";
 import * as github from "./checks/github";
-import { testResult } from "./workflow";
+import { needsRun, runResult, shotsOf } from "./workflow";
 
 /**
  * Work in progress, item by item. The freelancer shares a commit, a demo link or
  * both; the client says what they think without reading code. Nothing here moves
- * money or uses up a round. Only the agreed tests run, never Gemini.
+ * money or uses up a round. Only the agreed tests and browser steps run, never Gemini.
  */
 
 export const MAX_UPDATES = 40;
@@ -44,9 +44,9 @@ export async function shareUpdate(user: SessionUser, milestoneId: string, input:
     code = { repoUrl: `https://github.com/${repo}`, commitSha: await github.resolveCommit(repo, u.commit || "HEAD") };
   }
   const update = await db.itemUpdate.create({ data: { itemId: item.id, note: u.note, demoUrl: u.demoUrl, ...code } });
-  if (!code.commitSha || item.check !== "TEST" || !github.githubEnabled()) return;
+  if (!code.commitSha || !needsRun(item) || !github.githubEnabled()) return;
   try {
-    await db.itemUpdate.update({ where: { id: update.id }, data: await github.startRun({ submissionId: `update-${update.id}`, repo, commit: code.commitSha, testCode: m.testCode }) });
+    await db.itemUpdate.update({ where: { id: update.id }, data: await github.startRun({ submissionId: `update-${update.id}`, repo, commit: code.commitSha, testCode: m.testCode, items: [item] }) });
   } catch (e) {
     if (!(e instanceof github.GithubError)) throw e;
     await db.itemUpdate.update({ where: { id: update.id }, data: { checkStatus: "UNSURE", checkDetail: e.message } }); // the update itself is still worth sharing
@@ -69,8 +69,12 @@ export async function refreshUpdates(user: SessionUser, milestoneId: string, now
       waiting = true;
       continue;
     }
-    const r = testResult(u.item, run === "running" ? null : run);
-    await db.itemUpdate.updateMany({ where: { id: u.id, checkStatus: null }, data: { checkStatus: r.status, checkDetail: r.evidence?.detail || (r.status === "PASS" ? "" : (r.evidence?.summary ?? "")) } });
+    const done = run === "running" ? { run: null, shots: [] } : run;
+    const r = runResult(u.item, done.run);
+    await db.$transaction([
+      db.itemUpdate.updateMany({ where: { id: u.id, checkStatus: null }, data: { checkStatus: r.status, checkDetail: r.evidence?.detail || (r.status === "PASS" ? "" : (r.evidence?.summary ?? "")) } }),
+      db.screenshot.createMany({ data: shotsOf(done.shots, [u.item]).map((x) => ({ ...x, updateId: u.id })), skipDuplicates: true }),
+    ]);
   }
   return waiting ? "waiting" : "done";
 }

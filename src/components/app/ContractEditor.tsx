@@ -7,6 +7,13 @@ import { inr } from "@/lib/format";
 import type { DraftItem, DraftMilestone } from "@/server/contract-types";
 
 const blankItem = (): DraftItem => ({ text: "", required: true, check: "TEST", target: "test_", question: "", amountPaise: 10000 });
+const STEPS_HELP = 'fits the screen\nsee "Place order"\nclick "Place order"\nsee "Thank you"';
+/** A sensible start when the kind of check changes. What was typed stays if it could still fit. */
+const switchCheck = (it: DraftItem, check: DraftItem["check"]) => {
+  it.check = check;
+  if (check === "BROWSER") Object.assign(it, { target: "/", question: "fits the screen" });
+  else if (it.question.startsWith("fits the screen")) it.question = "";
+};
 const worth = (m: DraftMilestone) => m.items.reduce((n, i) => n + (i.amountPaise || 0), 0);
 
 /** Both sides edit the checklist here while it is a draft. Saving clears earlier approvals. */
@@ -60,7 +67,7 @@ export function ContractEditor({ jobId, initial }: { jobId: string; initial: Dra
                   <th style={{ minWidth: 240 }}>Checklist item</th>
                   <th>Required</th>
                   <th>Checked by</th>
-                  <th style={{ minWidth: 170 }}>Test name, or files to read</th>
+                  <th style={{ minWidth: 170 }}>Test name, page, or files to read</th>
                   <th>Worth (₹)</th>
                   <th />
                 </tr>
@@ -70,6 +77,17 @@ export function ContractEditor({ jobId, initial }: { jobId: string; initial: Dra
                   <tr key={i}>
                     <td>
                       <input className="input" aria-label="Checklist item" value={it.text} onChange={(e) => update((d) => void (d[mi].items[i].text = e.target.value))} />
+                      {it.check === "BROWSER" && (
+                        <textarea
+                          className="textarea"
+                          style={{ marginTop: 6, minHeight: 92 }}
+                          aria-label="Browser steps, one per line"
+                          title='Steps you can use: fits the screen, see "...", don&apos;t see "...", click "...", type "..." into "...", open "/page"'
+                          placeholder={STEPS_HELP}
+                          value={it.question}
+                          onChange={(e) => update((d) => void (d[mi].items[i].question = e.target.value))}
+                        />
+                      )}
                       {it.check === "AI" && (
                         <input
                           className="input"
@@ -88,13 +106,14 @@ export function ContractEditor({ jobId, initial }: { jobId: string; initial: Dra
                       </select>
                     </td>
                     <td>
-                      <select className="select" aria-label="Checked by" value={it.check} onChange={(e) => update((d) => void (d[mi].items[i].check = e.target.value as "TEST" | "AI"))}>
+                      <select className="select" aria-label="Checked by" value={it.check} onChange={(e) => update((d) => switchCheck(d[mi].items[i], e.target.value as DraftItem["check"]))}>
                         <option value="TEST">Test</option>
+                        <option value="BROWSER">Browser</option>
                         <option value="AI">Gemini</option>
                       </select>
                     </td>
                     <td>
-                      <input className="input code" aria-label="Test name or files" value={it.target} onChange={(e) => update((d) => void (d[mi].items[i].target = e.target.value))} />
+                      <input className="input code" aria-label="Test name, page or files" value={it.target} onChange={(e) => update((d) => void (d[mi].items[i].target = e.target.value))} />
                     </td>
                     <td>
                       <input
@@ -121,6 +140,12 @@ export function ContractEditor({ jobId, initial }: { jobId: string; initial: Dra
           <button type="button" className="btn btn-outline btn-sm" style={{ marginTop: 10 }} onClick={() => update((d) => void d[mi].items.push(blankItem()))}>
             Add item
           </button>
+
+          {m.items.some((it) => it.check === "BROWSER") && (
+            <p className="notice" style={{ margin: "12px 0 0" }}>
+              Browser checks open the page in real Chrome on a phone, tablet and laptop screen, and keep a screenshot of each. Write one step per line: <code>fits the screen</code>, <code>see &quot;Thank you&quot;</code>, <code>don&apos;t see &quot;Error&quot;</code>, <code>click &quot;Place order&quot;</code>, <code>type &quot;Asha&quot; into &quot;Name&quot;</code> or <code>open &quot;/cart&quot;</code>. A project with a start script must listen on the <code>PORT</code> it is given; anything else is opened as plain files.
+            </p>
+          )}
 
           <details className="disclosure" style={{ marginTop: 16 }}>
             <summary>Tests for this milestone</summary>

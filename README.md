@@ -10,7 +10,7 @@ The plan and the reasons behind it are in [docs/BUILD_STRATEGY.md](docs/BUILD_ST
 2. **Hold.** The client pays for one milestone. ProofPay records it as held.
 3. **Share.** The freelancer shows items as they get done. The client answers "Looks good", "Needs a change" or asks a question, without reading code.
 4. **Submit.** The freelancer submits one exact GitHub commit.
-5. **Check.** The agreed tests run in GitHub Actions. Gemini answers only the agreed questions that tests can't cover.
+5. **Check.** The agreed tests run in GitHub Actions, and browser steps are followed in real Chrome on a phone, tablet and laptop screen. Gemini answers only the agreed questions that tests can't cover.
 6. **Fix.** Failed items go back once, with the evidence.
 7. **Settle.** After 3 days to contest, money is released in full, in part, or refunded, and the page shows why.
 
@@ -53,7 +53,7 @@ Put keys in `.env.local`. `.env.example` explains each one.
 
 `/spike` runs one ₹4,000 payment, one ₹800 refund and one ₹3,200 payout, and shows their Razorpay IDs. It's off in production unless `ENABLE_SPIKE=true`.
 
-GitHub checks need this repo on GitHub with `.github/workflows/check.yml` on the default branch. `npm run samples:export -- <folder>` writes the samples to disk so you can push a good and a broken one as test repos.
+GitHub checks need this repo on GitHub with `.github/workflows/check.yml` on the default branch. GitHub uses the workflow on `main`; to try another branch, set `GITHUB_CHECKS_REF`. `npm run samples:export -- <folder>` writes the samples to disk so you can push a good and a broken one as test repos.
 
 ## Where things are
 
@@ -68,7 +68,8 @@ GitHub checks need this repo on GitHub with `.github/workflows/check.yml` on the
 | `src/server/progress.ts` | Progress on single items, and client feedback |
 | `src/server/deadlines.ts` | Whatever time makes due |
 | `src/server/checks/` | Starts GitHub Actions and reads results; runs bundled samples |
-| `checks/harness.cjs`, `.github/workflows/check.yml` | What runs on GitHub's machine |
+| `src/lib/steps.ts` | The plain steps of a browser check, such as `see "Thank you"` |
+| `checks/harness.cjs`, `checks/browser.cjs`, `.github/workflows/check.yml` | What runs on GitHub's two machines: tests on one, Chrome on the other |
 
 `DRAFT → AGREED → FUNDED → CHECKING → FIX_NEEDED, CLIENT_REVIEW or HUMAN_REVIEW → SETTLED`
 
@@ -105,9 +106,12 @@ Run them on their own. That small local database gets several times slower when 
 ## Known limits
 
 - **Login is for demos only.** Three seeded users, no passwords.
-- **Submitted code can fake its own test results**, because it runs in the same process as the tests. A person can review, and the client can contest.
+- **Submitted code can fake its own test results**, because it runs in the same process as the tests. Browser checks don't have this problem. A person can review, and the client can contest.
 - **One reviewer, no appeal.** Riley stands in for ProofPay staff, and their decision is final.
-- **Proof is text and links.** ProofPay doesn't store screenshots, so a link can stop working.
+- **Proof in a claim is text and links.** ProofPay stores only the screenshots it takes itself, so a claim's link can stop working.
+- **A page can hide its overflow.** `overflow: hidden` cuts content off without making the page wider, so the check passes. The screenshot shows it.
+- **Browser checks can start a simple site**, not one that needs a database or secret keys.
+- **Bundled samples show prepared screenshots**, because the app's server has no browser. After changing a sample, run `npm run samples:shots` on a computer with Chrome.
 - **Passed stays passed.** Gemini isn't asked again about an item it passed in round 1, so round 2 could break it unnoticed. Tests always rerun in full.
 - **If both the callback and the webhook are lost**, a paid order isn't picked up automatically.
 - **A payout Razorpay later reverses** is shown on the milestone but has to be fixed by hand.

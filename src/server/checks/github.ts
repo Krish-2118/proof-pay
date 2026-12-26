@@ -1,7 +1,8 @@
 import "server-only";
 import { strFromU8, unzipSync } from "fflate";
 import { isSafePath } from "../contract-types";
-import { TestRunSchema, type TestRun } from "./types";
+import { parseSteps, SIZES } from "@/lib/steps";
+import { BrowserRunSchema, mergeRuns, TestRunSchema, type BrowserRun, type FinishedRun, type Shot, type TestRun } from "./types";
 
 /**
  * Freelancer submissions are checked in GitHub Actions, never in this app.
@@ -45,13 +46,24 @@ export async function resolveCommit(repo: string, ref: string) {
   return sha;
 }
 
-export async function startRun(p: { submissionId: string; repo: string; commit: string; testCode: string }) {
+type Checkable = { id: string; check: string; target: string; question: string };
+
+/** Tests and browser checks run as two jobs on two machines. A job with nothing to check is skipped. */
+export async function startRun(p: { submissionId: string; repo: string; commit: string; testCode: string; items: Checkable[] }) {
+  const b64 = (text: string) => Buffer.from(text).toString("base64");
+  const browser = p.items.filter((i) => i.check === "BROWSER").map((i) => ({ id: i.id, page: i.target, steps: parseSteps(i.question).steps }));
   const res = await gh(`/repos/${process.env.GITHUB_CHECKS_REPO}/actions/workflows/check.yml/dispatches`, {
     method: "POST",
     body: JSON.stringify({
       ref: process.env.GITHUB_CHECKS_REF || "main",
       return_run_details: true,
-      inputs: { submission_id: p.submissionId, repo: p.repo, commit: p.commit, tests_b64: Buffer.from(p.testCode).toString("base64") },
+      inputs: {
+        submission_id: p.submissionId,
+        repo: p.repo,
+        commit: p.commit,
+        ...(p.items.some((i) => i.check === "TEST") ? { tests_b64: b64(p.testCode) } : {}),
+        ...(browser.length ? { browser_b64: b64(JSON.stringify({ items: browser })) } : {}),
+      },
     }),
   });
   if (!res.ok) throw new GithubError(`GitHub could not start the checks (HTTP ${res.status})`);
@@ -60,8 +72,8 @@ export async function startRun(p: { submissionId: string; repo: string; commit: 
   return { runId: String(run.workflow_run_id), runUrl: run.html_url ?? "" };
 }
 
-/** Results of a finished run, "running", or null if it finished without usable results. */
-export async function fetchRun(runId: string): Promise<TestRun | "running" | null> {
+/** Results of a finished run, or "running". `run` is null if it finished without usable results. */
+export async function fetchRun(runId: string): Promise<FinishedRun | "running"> {
   const base = `/repos/${process.env.GITHUB_CHECKS_REPO}/actions`;
   const res = await gh(`${base}/runs/${runId}`);
   if (!res.ok) throw new GithubError(`GitHub answered HTTP ${res.status}`);
@@ -70,11 +82,16 @@ export async function fetchRun(runId: string): Promise<TestRun | "running" | nul
   const list = await gh(`${base}/runs/${runId}/artifacts`);
   if (!list.ok) throw new GithubError(`GitHub answered HTTP ${list.status}`);
   const { artifacts } = (await list.json()) as { artifacts: { id: number; name: string; size_in_bytes: number }[] };
-  const found = artifacts.find((a) => a.name === "results");
-  if (!found || found.size_in_bytes > 1_000_000) return null;
-  const zip = await gh(`${base}/artifacts/${found.id}/zip`);
-  if (!zip.ok) throw new GithubError(`GitHub answered HTTP ${zip.status}`);
-  return readResults(new Uint8Array(await zip.arrayBuffer()));
+  const download = async (name: string, maxBytes: number) => {
+    const found = artifacts.filter((a) => a.name === name);
+    if (found.length !== 1 || found[0].size_in_bytes > maxBytes) return null;
+    const zip = await gh(`${base}/artifacts/${found[0].id}/zip`);
+    if (!zip.ok) throw new GithubError(`GitHub answered HTTP ${zip.status}`);
+    return new Uint8Array(await zip.arrayBuffer());
+  };
+  const [tests, browser] = await Promise.all([download("results", 1_000_000), download("browser", 20_000_000)]);
+  const seen = browser ? readBrowser(browser) : null;
+  return { run: mergeRuns(tests && readResults(tests), seen && { results: seen.results }), shots: seen?.shots ?? [] };
 }
 
 /** The zip came from a machine that ran untrusted code, so read one small file and nothing else. */
@@ -82,6 +99,25 @@ export function readResults(zip: Uint8Array): TestRun | null {
   try {
     const file = unzipSync(zip, { filter: (f) => f.name === "results.json" && f.originalSize <= 1_000_000 })["results.json"];
     return TestRunSchema.parse(JSON.parse(strFromU8(file)));
+  } catch {
+    return null;
+  }
+}
+
+const SHOT = new RegExp(`^shots/([A-Za-z0-9_-]{1,50})-(${SIZES.map((s) => s.width).join("|")})\\.jpg$`);
+const MAX_SHOT = 1_000_000;
+const isJpeg = (b: Uint8Array) => b.length > 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff;
+
+/** Results and screenshots. Without readable results the pictures are worth nothing, so both are dropped. */
+export function readBrowser(zip: Uint8Array): (BrowserRun & { shots: Shot[] }) | null {
+  try {
+    const files = unzipSync(zip, { filter: (f) => (f.name === "browser.json" || SHOT.test(f.name)) && f.originalSize <= MAX_SHOT });
+    const { results } = BrowserRunSchema.parse(JSON.parse(strFromU8(files["browser.json"])));
+    const shots = Object.entries(files).flatMap(([name, bytes]) => {
+      const m = SHOT.exec(name);
+      return m && isJpeg(bytes) ? [{ itemId: m[1], width: Number(m[2]), image: new Uint8Array(bytes) }] : [];
+    });
+    return { results, shots };
   } catch {
     return null;
   }

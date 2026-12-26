@@ -4,15 +4,17 @@ import type { SessionUser } from "./auth";
 import type { MilestoneStatus, Prisma, Submission } from "@/generated/prisma/client";
 import { decide, type Decision as Verdict } from "@/lib/decide";
 import { inr } from "@/lib/format";
+import { SIZES } from "@/lib/steps";
 import * as payments from "@/lib/payments";
 import { RetryLater, answerQuestion, draftChecklist, scopeCheck } from "@/lib/reviewer";
 import { SignableMilestoneSchema, milestoneTotal, scaleToTotal, targetFiles, type DraftMilestone } from "./contract-types";
 import { contractHash } from "./contract-hash";
 import { DAY, WorkflowError, fail, jobFor, milestoneFor } from "./access";
 import * as github from "./checks/github";
-import { runSample } from "./checks/sample-runner";
-import type { TestRun } from "./checks/types";
-import { COFFEE_TESTS, SAMPLES } from "./demo/coffee-shop";
+import { hasPreparedBrowser, preparedBrowser, runSample } from "./checks/sample-runner";
+import { browserName, mergeRuns, type FinishedRun, type Shot, type TestRun } from "./checks/types";
+import { SAMPLES, isCoffeeTests } from "./demo/coffee-shop";
+import { savePreparedAnswer } from "./seed-data";
 
 /**
  * Moves a milestone through its states:
@@ -45,7 +47,7 @@ const milestoneData = (m: DraftMilestone, position: number) =>
     deadlineDays: m.deadlineDays,
     testCode: m.testCode,
     amountPaise: milestoneTotal(m),
-    items: { create: m.items.map((it, i) => ({ ...it, question: it.check === "AI" ? it.question : "", position: i + 1 })) },
+    items: { create: m.items.map((it, i) => ({ ...it, question: it.check === "TEST" ? "" : it.question, position: i + 1 })) },
   }) satisfies Prisma.MilestoneCreateWithoutJobInput;
 
 export async function createJob(user: SessionUser, input: { title: string; description: string; budgetPaise: number; milestoneCount: number; freelancerId: string }) {
@@ -196,7 +198,7 @@ export async function handleWebhook(eventId: string, event: { event: string; pay
 export type SubmitInput = { kind: "github"; repoUrl: string; commit: string; note: string } | { kind: "sample"; key: string; note: string };
 
 /** Bundled samples only fit the checklist they were written for. */
-export const samplesFor = (m: { testCode: string }) => (m.testCode === COFFEE_TESTS ? SAMPLES : []);
+export const samplesFor = (m: { testCode: string; items: { check: string; target: string; question: string }[] }) => (isCoffeeTests(m.testCode) && m.items.every((i) => i.check !== "BROWSER" || hasPreparedBrowser(i)) ? SAMPLES : []);
 
 export async function submitWork(user: SessionUser, milestoneId: string, input: SubmitInput) {
   const { milestone } = await milestoneFor(milestoneId, user, ["FREELANCER"]);
@@ -204,8 +206,10 @@ export async function submitWork(user: SessionUser, milestoneId: string, input: 
 
   let source: { source: string; repoUrl: string; commitSha: string };
   let repo = "";
+  const items = await db.checklistItem.findMany({ where: { milestoneId }, orderBy: { position: "asc" } });
   if (input.kind === "sample") {
-    const s = samplesFor(milestone).find((x) => x.key === input.key) ?? fail("Unknown sample");
+    const s = samplesFor({ ...milestone, items }).find((x) => x.key === input.key) ?? fail("Unknown sample");
+    await savePreparedAnswer(db, s);
     source = { source: "sample", repoUrl: `sample:${s.key}`, commitSha: s.commitSha };
   } else {
     if (!github.githubEnabled()) fail("GitHub checks aren't set up on this server. Set GITHUB_CHECKS_REPO and GITHUB_CHECKS_TOKEN, or use a sample.");
@@ -225,8 +229,7 @@ export async function submitWork(user: SessionUser, milestoneId: string, input: 
 
   if (submission.source === "github") {
     try {
-      const needsTests = await db.checklistItem.count({ where: { milestoneId, check: "TEST" } });
-      if (needsTests) await db.submission.update({ where: { id: submission.id }, data: await github.startRun({ submissionId: submission.id, repo, commit: submission.commitSha, testCode: milestone.testCode }) });
+      if (items.some(needsRun)) await db.submission.update({ where: { id: submission.id }, data: await github.startRun({ submissionId: submission.id, repo, commit: submission.commitSha, testCode: milestone.testCode, items }) });
     } catch (e) {
       // Nothing ran, so this doesn't use up a round.
       await db.$transaction([db.submission.delete({ where: { id: submission.id } }), db.milestone.updateMany({ where: { id: milestoneId, status: "CHECKING" }, data: { status: from } })]);
@@ -241,22 +244,46 @@ export async function submitWork(user: SessionUser, milestoneId: string, input: 
 
 type ItemResult = { itemId: string; status: "PASS" | "FAIL" | "UNSURE"; suggestion?: string; evidence?: { kind: string; summary: string; detail?: string; location?: string } };
 
-async function getTestRun(s: Submission, testCode: string): Promise<TestRun | "running" | null> {
-  if (s.testRun) return s.testRun as unknown as TestRun;
-  let run: TestRun | "running" | null;
-  if (s.source === "sample") {
-    run = await runSample(s.repoUrl.replace("sample:", ""), testCode).catch((e) => {
-      console.error("[checks] sample run failed", e);
-      return null;
-    });
-  } else {
-    run = s.runId ? await github.fetchRun(s.runId) : null;
-  }
-  if (run && run !== "running") await db.submission.update({ where: { id: s.id }, data: { testRun: run as unknown as Prisma.InputJsonValue } });
-  return run;
+type Checkable = { id: string; check: string; target: string; question: string };
+/** Tests and browser steps need a machine. Gemini's questions don't. */
+export const needsRun = (i: { check: string }) => i.check !== "AI";
+
+async function runSampleChecks(key: string, testCode: string, items: Checkable[]): Promise<FinishedRun> {
+  const missing = (what: string) => (e: unknown) => {
+    console.error(`[checks] ${what} failed`, e);
+    return null;
+  };
+  const [tests, browser] = await Promise.all([runSample(key, testCode).catch(missing("sample run")), preparedBrowser(key, items.filter((i) => i.check === "BROWSER")).catch(missing("prepared browser results"))]);
+  return { run: mergeRuns(tests, browser?.run ?? null), shots: browser?.shots ?? [] };
 }
 
-export function testResult(item: { id: string; target: string }, run: TestRun | null): ItemResult {
+async function getTestRun(s: Submission, testCode: string, items: Checkable[]): Promise<TestRun | "running" | null> {
+  if (s.testRun) return s.testRun as unknown as TestRun;
+  const done = s.source === "sample" ? await runSampleChecks(s.repoUrl.replace("sample:", ""), testCode, items) : s.runId ? await github.fetchRun(s.runId) : null;
+  if (done === "running") return done;
+  if (!done?.run) return null;
+  // Saved together: once the results are here, the screenshots are never fetched again.
+  await db.$transaction([db.submission.update({ where: { id: s.id }, data: { testRun: done.run as unknown as Prisma.InputJsonValue } }), db.screenshot.createMany({ data: shotsOf(done.shots, items).map((x) => ({ ...x, submissionId: s.id })), skipDuplicates: true })]);
+  return done.run;
+}
+
+/** Only pictures of this milestone's own browser items. */
+export const shotsOf = (shots: Shot[], items: { id: string; check: string }[]) => shots.filter((x) => items.some((i) => i.id === x.itemId && i.check === "BROWSER"));
+
+/** The result of a test or browser item, with its evidence. */
+export function runResult(item: { id: string; check: string; target: string }, run: TestRun | null): ItemResult {
+  return item.check === "BROWSER" ? browserResult(item, run) : testResult(item, run);
+}
+
+const WIDTHS = SIZES.map((x) => x.width).join(", ").replace(/, (?=\d+$)/, " and ");
+function browserResult(item: { id: string }, run: TestRun | null): ItemResult {
+  const r = run?.results.find((x) => x.name === browserName(item.id));
+  if (!r) return { itemId: item.id, status: "UNSURE", evidence: { kind: "browser", summary: "The browser check finished without usable results" } };
+  if (r.passed) return { itemId: item.id, status: "PASS", evidence: { kind: "browser", summary: `Worked in Chrome at ${WIDTHS} px` } };
+  return { itemId: item.id, status: "FAIL", evidence: { kind: "browser", summary: "Didn't work in Chrome at every size", detail: r.error ?? "" } };
+}
+
+function testResult(item: { id: string; target: string }, run: TestRun | null): ItemResult {
   const r = run?.results.find((x) => x.name === item.target);
   if (r?.passed) return { itemId: item.id, status: "PASS", evidence: { kind: "test_output", summary: `${item.target} passed in ${r.ms} ms` } };
   if (r) return { itemId: item.id, status: "FAIL", evidence: { kind: "test_output", summary: `${item.target} failed`, detail: r.error ?? "", location: r.location ?? "" } };
@@ -307,10 +334,10 @@ export async function collectChecks(submissionId: string, now = new Date()): Pro
     if (!s.checksDoneAt) {
       const { items } = s.milestone;
       let run: TestRun | null = null;
-      if (items.some((i) => i.check === "TEST")) {
+      if (items.some(needsRun)) {
         try {
-          const r = await getTestRun(s, s.milestone.testCode);
-          if (r === "running" && !giveUp) return await wait("GitHub Actions is running the tests");
+          const r = await getTestRun(s, s.milestone.testCode, items);
+          if (r === "running" && !giveUp) return await wait("GitHub Actions is running the checks");
           run = r === "running" ? null : r;
         } catch (e) {
           if (!(e instanceof github.GithubError)) throw e;
@@ -321,8 +348,8 @@ export async function collectChecks(submissionId: string, now = new Date()): Pro
       const earlier = await db.checkResult.findMany({ where: { submission: { milestoneId: s.milestoneId, round: { lt: s.round } }, status: "PASS" }, include: { evidence: true } });
       const results: ItemResult[] = [];
       for (const item of items) {
-        if (item.check === "TEST") {
-          results.push(testResult(item, run)); // Tests rerun in full every round.
+        if (needsRun(item)) {
+          results.push(runResult(item, run)); // Tests and browser steps rerun in full every round.
           continue;
         }
         const passed = earlier.find((r) => r.itemId === item.id);

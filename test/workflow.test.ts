@@ -27,6 +27,8 @@ describe.skipIf(!process.env.DATABASE_URL)("payment loop", async () => {
     expect(m.status).toBe("CLIENT_REVIEW");
     expect(m.submissions.flatMap((s) => s.results).filter((r) => r.status === "FAIL").every((r) => r.evidence?.summary)).toBe(true);
     expect(await money(id)).toEqual({ HELD: 400000 }); // still inside the 3 days
+    const shots = await db.screenshot.findMany({ where: { submission: { milestoneId: id } }, include: { submission: true } });
+    expect(shots.map((s) => `${s.submission!.round}-${s.width}`).sort()).toEqual(["1-1440", "1-375", "1-768", "2-1440", "2-375", "2-768"]);
 
     await deadlines.processDeadlines(id);
     expect((await get(id)).status).toBe("CLIENT_REVIEW");

@@ -1,0 +1,41 @@
+{
+ "results": [
+  {
+   "id": "e3a634e62f7ea583aa9d17d3058441af574bce75",
+   "passed": false,
+   "ms": 2210,
+   "error": "Phone (375 px): the page is 976 px wide, so it doesn't fit\nTablet (768 px): the page is 976 px wide, so it doesn't fit"
+  },
+  {
+   "id": "2043f2ce665948c54f3dd578879fe02e1e73db6e",
+   "passed": false,
+   "ms": 2188,
+   "error": "Phone (375 px): the page is 976 px wide, so it doesn't fit\nTablet (768 px): the page is 976 px wide, so it doesn't fit"
+  },
+  {
+   "id": "5ef49c253e06a0f823e4d2e1b19746048f9f2fce",
+   "passed": true,
+   "ms": 2160
+  },
+  {
+   "id": "80254e8785044b9f2b0423afb4d14f7319e7b1ce",
+   "passed": true,
+   "ms": 2183
+  },
+  {
+   "id": "d9e4e87fdeb8648fd246f672503504a45491f22e",
+   "passed": true,
+   "ms": 2203
+  },
+  {
+   "id": "93efd22e4939d5b3f2a93967e302f6af7edf5986",
+   "passed": true,
+   "ms": 2161
+  },
+  {
+   "id": "fafc93e5011f2517f8e89fd50f5db87ef95145fc",
+   "passed": true,
+   "ms": 2210
+  }
+ ]
+}

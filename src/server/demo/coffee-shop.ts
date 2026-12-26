@@ -7,10 +7,7 @@ import { createHash } from "node:crypto";
 import type { RawAnswer } from "@/lib/answers";
 import type { DraftMilestone } from "../contract-types";
 
-export const COFFEE_TESTS = `const fs = require("node:fs");
-const path = require("node:path");
-const { createShop } = require("../app.js");
-const read = (file) => fs.readFileSync(path.join(__dirname, "..", file), "utf8");
+export const COFFEE_TESTS = `const { createShop } = require("../app.js");
 
 test("test_order_is_saved", async () => {
   const db = { orders: [] };
@@ -26,13 +23,11 @@ test("test_empty_cart_rejected", async () => {
   assert.equal(res.status, 400, "empty cart returned " + res.status + ", expected 400");
   assert.equal(db.orders.length, 0, "an empty order was saved");
 });
-
-test("test_fits_mobile", async () => {
-  assert.match(read("public/index.html"), /<meta name="viewport"/, "no viewport tag");
-  const wide = [...read("public/style.css").matchAll(/(?:^|[\\s;{])(?:min-)?width:\\s*(\\d+)px/g)].map((m) => Number(m[1])).filter((w) => w > 375);
-  assert.deepEqual(wide, [], "fixed width of " + wide[0] + "px is wider than a 375px phone");
-});
 `;
+
+/** The tests before "Works on mobile" became a browser check. Jobs signed back then can still use the samples. */
+const OLD_TESTS_SHA256 = "8e687a001176302a76b729e82ed4232f4ed20c6fef126ef7375c07aac3506d12";
+export const isCoffeeTests = (testCode: string) => testCode === COFFEE_TESTS || createHash("sha256").update(testCode).digest("hex") === OLD_TESTS_SHA256;
 
 export const ORDERING: DraftMilestone = {
   title: "Ordering",
@@ -41,7 +36,7 @@ export const ORDERING: DraftMilestone = {
   items: [
     { text: "Order is saved in the database", required: true, check: "TEST", target: "test_order_is_saved", question: "", amountPaise: 150000 },
     { text: "Empty cart can't check out", required: true, check: "TEST", target: "test_empty_cart_rejected", question: "", amountPaise: 100000 },
-    { text: "Works on mobile", required: false, check: "TEST", target: "test_fits_mobile", question: "", amountPaise: 80000 },
+    { text: "Works on mobile", required: false, check: "BROWSER", target: "public/index.html", question: 'fits the screen\nsee "Place order"', amountPaise: 80000 },
     { text: "Matches the agreed design", required: false, check: "AI", target: "public/index.html", question: "Is the menu above the order button, as in the agreed design?", amountPaise: 70000 },
   ],
 };
@@ -93,8 +88,23 @@ const HTML = html(`${MENU}\n${BUTTON}`);
 const HTML_BUTTON_FIRST = html(`${BUTTON}\n${MENU}`);
 const HTML_SCRIPTED = html(`    <div id="page"></div>\n    <script src="page.js"></script>`);
 
-const CSS = `body { margin: 0; padding: 16px; font-family: sans-serif; }\n#menu { max-width: 640px; }\n#order { width: 100%; }\n`;
+const CSS = `body { margin: 0; padding: 16px; font-family: sans-serif; }\n#menu { box-sizing: border-box; max-width: 640px; margin-bottom: 16px; padding: 8px 20px; background: #f3e9dc; border-radius: 12px; }\n#order { width: 100%; }\n`;
 const CSS_WIDE = CSS.replace("max-width: 640px", "width: 960px");
+/** Builds the same page from a script, so public/index.html alone doesn't show the order. */
+const PAGE_JS = `const page = document.getElementById("page");
+const add = (tag, text, parent = page) => {
+  const el = document.createElement(tag);
+  el.textContent = text;
+  parent.append(el);
+  return el;
+};
+const menu = add("section", "");
+menu.id = "menu";
+add("h2", "Menu", menu);
+const list = add("ul", "", menu);
+["Latte ₹180", "Mocha ₹210"].forEach((item) => add("li", item, list));
+add("button", "Place order").id = "order";
+`;
 const README = "# Shop\n\nOpen public/index.html. Ordering lives in app.js.\n";
 
 const lineOf = (text: string, part: string) => text.split("\n").findIndex((l) => l.includes(part)) + 1;
@@ -134,7 +144,7 @@ export const SAMPLES: Sample[] = [
   sample("button-first", "Order button above the menu (Gemini says fail)", "Round 1: fix needed", { "public/index.html": HTML_BUTTON_FIRST }, BUTTON_FIRST),
   sample("button-first-again", "Order button still above the menu (second try)", "Round 2, after failing it in round 1: a person decides", { "public/index.html": HTML_BUTTON_FIRST, "README.md": README + "\nSecond try.\n" }, BUTTON_FIRST),
   // Gemini "fails" this one with code that isn't in the file. The quote check turns it into unsure.
-  sample("invented-quote", "Page built by a script (Gemini invents a quote)", "A fail without real evidence counts as unsure: a person decides", { "public/index.html": HTML_SCRIPTED, "public/page.js": "// draws the menu and the button\n" }, {
+  sample("invented-quote", "Page built by a script (Gemini invents a quote)", "A fail without real evidence counts as unsure: a person decides", { "public/index.html": HTML_SCRIPTED, "public/page.js": PAGE_JS }, {
     status: "fail",
     file: "public/index.html",
     line: 9,

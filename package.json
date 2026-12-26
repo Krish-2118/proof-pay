@@ -15,6 +15,7 @@
     "db:seed": "prisma db seed",
     "postinstall": "prisma generate",
     "samples:export": "tsx scripts/export-samples.ts",
+    "samples:shots": "tsx scripts/sample-shots.ts",
     "db:seed:if-empty": "tsx prisma/seed.ts --if-empty",
     "test:unit": "vitest run --project unit",
     "test:loop": "vitest run --project loop"
@@ -40,6 +41,7 @@
     "@types/react-dom": "^19",
     "eslint": "^10",
     "eslint-config-next": "16.5.1",
+    "playwright-core": "1.66.1",
     "typescript": "^5",
     "vitest": "^5.1.2"
   },

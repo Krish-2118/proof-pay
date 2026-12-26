@@ -53,8 +53,8 @@ If only mobile still fails after the fix round, the freelancer gets ₹3,200 and
 
 ### Progress, item by item
 
-- The freelancer shares a commit, a demo link or both for one item. Only the agreed tests run, never Gemini. It uses no round and moves no money.
-- The client sees plain words and a demo link, never code, and picks **Looks good**, **Needs a change** or **Ask a question**.
+- The freelancer shares a commit, a demo link or both for one item. Only the agreed tests and browser steps run, never Gemini. It uses no round and moves no money.
+- The client sees plain words, screenshots and a demo link, never code, and picks **Looks good**, **Needs a change** or **Ask a question**.
 - **"Looks good" is final for that exact commit.** If the same commit is submitted, the client can't contest that item. A demo link without a commit isn't binding, because the page behind it can change.
 
 This function makes the decision. It never calls Gemini, Razorpay or the database, which makes it easy to test and explain. Call it when checks finish or a deadline passes.
@@ -131,6 +131,13 @@ Sources: [test keys without KYC](https://razorpay.com/docs/payments/quickstart.m
 | Matches the design | Gemini, comparing screenshots | The agreed questions are answered yes |
 | Code and README | Gemini | The agreed questions are answered yes |
 
+**Browser checks are plain steps, not code:** `fits the screen`, `see "Thank you"`, `don't see "Error"`, `click "Place order"`, `type "Asha" into "Name"`, `open "/cart"`. A client can read what they sign, and no code from the checklist runs next to the results. The steps run at all three sizes, and every size must pass.
+
+- **Two machines.** Tests load the submitted code, so they run on one machine. The browser runs on another and only visits the site, so the site can't edit its own results or screenshots. A browser result that comes from the test machine is dropped.
+- **Chrome measures the page, not the page itself.** A script can lie about its own width; Chrome's layout engine can't be told to.
+- **A screenshot of each size is saved in the database.** If a page is too wide, a red line shows where the screen ends. Only the people on that job can open it.
+- **A project with a start script** is started as a separate user and must listen on `PORT`. Anything else is opened as plain files.
+
 Checks run in GitHub Actions on a throwaway machine with a 10-minute limit and no secrets. ProofPay supplies the tests, so a freelancer can't edit them. ProofPay fetches the results itself.
 
 ## Keeping Gemini in check
@@ -171,7 +178,7 @@ Free tier setup:
 | Login | Three demo users: client, freelancer and reviewer |
 | Hosting | Render or Vercel |
 
-**Main tables:** Job, Milestone, ChecklistItem, Approval, Payment, LedgerEntry, Submission, CheckResult, Evidence, Decision, Dispute, ClaimItem, Suggestion, ItemUpdate, ItemFeedback, WebhookEvent.
+**Main tables:** Job, Milestone, ChecklistItem, Approval, Payment, LedgerEntry, Submission, CheckResult, Evidence, Screenshot, Decision, Dispute, ClaimItem, Suggestion, ItemUpdate, ItemFeedback, WebhookEvent.
 
 **Milestone states:** DRAFT → AGREED → FUNDED → CHECKING → FIX_NEEDED, CLIENT_REVIEW or HUMAN_REVIEW → SETTLED.
 

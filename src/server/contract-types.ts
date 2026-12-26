@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isPage, parseSteps } from "@/lib/steps";
 
 /** Razorpay's smallest payout or refund is ₹1, and any single item may be refunded on its own. */
 export const MIN_ITEM_PAISE = 100;
@@ -14,11 +15,11 @@ export const isSafePath = (p: string) => FILE.test(p) && !p.split("/").some((s) 
 export const DraftItemSchema = z.object({
   text: z.string().trim().min(3).max(200),
   required: z.boolean(),
-  check: z.enum(["TEST", "AI"]),
-  /** TEST: a test name in testCode. AI: comma-separated files Gemini may read. */
+  check: z.enum(["TEST", "AI", "BROWSER"]),
+  /** TEST: a test name in testCode. AI: comma-separated files Gemini may read. BROWSER: the page to open. */
   target: z.string().trim().min(1).max(200),
-  /** AI: one fixed question that can be answered pass, fail or unsure. */
-  question: z.string().trim().max(400),
+  /** AI: one fixed question that can be answered pass, fail or unsure. BROWSER: the steps, one per line. */
+  question: z.string().trim().max(1000),
   amountPaise: z.number().int().min(MIN_ITEM_PAISE, "each item must be worth at least ₹1"),
 });
 
@@ -35,6 +36,10 @@ export const SignableMilestoneSchema = DraftMilestoneSchema.superRefine((m, ctx)
     const at = (field: string, message: string) => ctx.addIssue({ code: "custom", path: ["items", i, field], message });
     if (it.check === "TEST") {
       if (!m.testCode.includes(`"${it.target}"`) && !m.testCode.includes(`'${it.target}'`)) at("target", `no test named "${it.target}" in this milestone's tests`);
+    } else if (it.check === "BROWSER") {
+      if (!isPage(it.target)) at("target", `“${it.text}”: name the page to open, such as / or public/index.html`);
+      const { error } = parseSteps(it.question);
+      if (error) at("question", `“${it.text}”: ${error}`);
     } else {
       if (it.question.length < 10) at("question", "write the fixed question Gemini should answer");
       const files = targetFiles(it.target);

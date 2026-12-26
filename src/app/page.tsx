@@ -168,15 +168,15 @@ export default function Landing() {
                 <div data-reveal data-delay="500">
                   <div className="trail-k">Evidence</div>
                   <div className="mono-xs" style={{ marginTop: 10, fontSize: 13, lineHeight: 1.6, overflowWrap: "anywhere" }}>
-                    <span style={{ color: "var(--bad)" }}>test_fits_mobile failed</span>
+                    <span style={{ color: "var(--bad)" }}>Too wide for a phone</span>
                     <br />
-                    fixed width of 960px is wider than a 375px phone
+                    Phone (375 px): the page is 976 px wide
                     <br />
-                    <span className="pmute">milestone.test.cjs:24</span>
+                    <span className="pmute">with a screenshot</span>
                   </div>
                 </div>
               </div>
-              <TrailCol color="var(--accent)" line={700} delay={850} k="Decision" v="₹3,200 released, ₹800 refunded" s="Only an optional test failed in round 2." />
+              <TrailCol color="var(--accent)" line={700} delay={850} k="Decision" v="₹3,200 released, ₹800 refunded" s="Only an optional check failed in round 2." />
               <TrailCol color="var(--accent)" delay={1100} k="Payment" v="One payout, one refund" s="Shown with their Razorpay IDs." last />
             </div>
           </div>

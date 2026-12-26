@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import type { Metadata } from "next";
 import { requireUser } from "@/server/auth";
 import { loadJob, partyOf } from "@/server/workflow";
-import { JOB_STATUS, MILESTONE_STATUS, dateTime, inr } from "@/lib/format";
+import { JOB_STATUS, MILESTONE_STATUS, checkedBy, dateTime, inr } from "@/lib/format";
 import { ContractEditor } from "@/components/app/ContractEditor";
 import { ActionButton } from "@/components/app/ActionButton";
 import { ChangeRequestForm, PriceForm } from "@/components/app/Forms";
@@ -266,7 +266,7 @@ function ItemRow({ item }: { item: { text: string; required: boolean; check: str
       <div>
         <div>{item.text}</div>
         <div className="mono-xs mute">
-          {item.required ? "Required" : "Optional"} · {item.check === "TEST" ? `test ${item.target}` : `Gemini: ${item.question}`}
+          {item.required ? "Required" : "Optional"} · {checkedBy(item)}
         </div>
       </div>
       <span className="mono-xs mute">{inr(item.amountPaise)}</span>

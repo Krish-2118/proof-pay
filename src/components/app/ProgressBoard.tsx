@@ -2,6 +2,7 @@ import { dateTime, inr } from "@/lib/format";
 import { ChecksPoller } from "./ChecksPoller";
 import { OutsideLink } from "./ClaimList";
 import { FeedbackForm, UpdateForm } from "./ProgressForms";
+import { Shots, type Shot } from "./Shots";
 
 interface Update {
   id: string;
@@ -14,6 +15,7 @@ interface Update {
   checkStatus: string | null;
   checkDetail: string;
   createdAt: Date;
+  screenshots: Shot[];
   feedback: { id: string; kind: string; text: string; createdAt: Date; user: { name: string } }[];
 }
 interface Props {
@@ -44,11 +46,12 @@ function result(check: string, u: Update) {
   if (check === "AI") return "Checked when the work is submitted.";
   if (!u.commitSha) return "No code shared yet, so it hasn't been tested.";
   if (!u.runId && !u.checkStatus) return "Tested when the work is submitted.";
-  if (!u.checkStatus) return "Testing now. This takes about half a minute.";
+  if (!u.checkStatus) return "Testing now. This takes about a minute.";
+  if (check === "BROWSER") return { PASS: "Opened on a phone, tablet and laptop screen: working.", FAIL: "Opened on a phone, tablet and laptop screen: not working yet.", UNSURE: "The browser check couldn't run this time." }[u.checkStatus];
   return { PASS: "Tested: working.", FAIL: "Tested: not working yet.", UNSURE: "The test couldn't run this time." }[u.checkStatus];
 }
 
-function UpdateView({ u, check, side }: { u: Update; check: string; side: Props["side"] }) {
+function UpdateView({ u, check, text, side }: { u: Update; check: string; text: string; side: Props["side"] }) {
   return (
     <div>
       <div className="mono-xs mute">Shared {dateTime(u.createdAt)}</div>
@@ -59,7 +62,9 @@ function UpdateView({ u, check, side }: { u: Update; check: string; side: Props[
           <OutsideLink href={u.demoUrl}>Try the demo</OutsideLink>
         </div>
       )}
-      {side !== "CLIENT" && u.checkStatus !== "PASS" && u.checkDetail && <div className="evidence">{u.checkDetail}</div>}
+      <Shots shots={u.screenshots} itemText={text} failed={u.checkStatus === "FAIL"} />
+      {/* Browser results are plain sentences. Test output is for people who read code. */}
+      {(side !== "CLIENT" || check === "BROWSER") && u.checkStatus !== "PASS" && u.checkDetail && <div className="evidence">{u.checkDetail}</div>}
       {u.commitSha && (
         <div className="notice" style={{ marginTop: 4 }}>
           Version {side === "CLIENT" ? u.commitSha.slice(0, 7) : <OutsideLink href={`${u.repoUrl}/commit/${u.commitSha}`}>{u.commitSha.slice(0, 7)}</OutsideLink>}
@@ -113,7 +118,7 @@ export function ProgressBoard({ milestoneId, jobId, items, side, canShare, canRe
               </span>
               <span className={`status ${s.tone}`}>{s.label}</span>
             </div>
-            {newest && <UpdateView u={newest} check={i.check} side={side} />}
+            {newest && <UpdateView u={newest} check={i.check} text={i.text} side={side} />}
             {newest && canRespond && side === "CLIENT" && !approved && <FeedbackForm key={newest.id} milestoneId={milestoneId} updateId={newest.id} itemText={i.text} side="CLIENT" jobId={jobId} />}
             {newest && canRespond && side === "FREELANCER" && asked && <FeedbackForm key={newest.id} milestoneId={milestoneId} updateId={newest.id} itemText={i.text} side="FREELANCER" jobId={jobId} />}
             {canShare && side === "FREELANCER" && (
@@ -127,7 +132,7 @@ export function ProgressBoard({ milestoneId, jobId, items, side, canShare, canRe
                 <summary>Earlier versions ({older.length})</summary>
                 <div className="stack" style={{ marginTop: 10 }}>
                   {older.map((u) => (
-                    <UpdateView key={u.id} u={u} check={i.check} side={side} />
+                    <UpdateView key={u.id} u={u} check={i.check} text={i.text} side={side} />
                   ))}
                 </div>
               </details>

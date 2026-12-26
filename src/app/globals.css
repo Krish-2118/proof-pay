@@ -250,6 +250,9 @@ button, input, textarea, select { font-family: inherit; font-size: inherit; colo
 .kind { font: 600 11px/1 var(--mono); width: 22px; height: 22px; display: grid; place-items: center; border-radius: 5px; border: 1px solid var(--line); margin-top: 2px; }
 .kind.M { background: var(--ink); color: var(--bg); border-color: var(--ink); }
 .evidence { font: 400 12.5px/1.55 var(--mono); background: var(--panel); color: var(--pink); border-radius: 10px; padding: 10px 12px; margin-top: 8px; overflow-wrap: anywhere; white-space: pre-wrap; }
+.shots { display: flex; flex-wrap: wrap; gap: 10px; }
+.shots a { display: block; width: 132px; color: inherit; text-decoration: none; font: 400 12px/1.4 var(--mono); }
+.shots img { display: block; width: 100%; height: 150px; object-fit: contain; object-position: top; background: #fff; border: 1px solid var(--line); border-radius: 8px; margin-bottom: 4px; }
 .evidence .loc { color: var(--pmute); }
 .evidence .fail { color: var(--bad); }
 

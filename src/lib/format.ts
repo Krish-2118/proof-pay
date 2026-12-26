@@ -31,3 +31,7 @@ export const ACTION: Record<string, { label: string; tone: Tone }> = {
   FIX_NEEDED: { label: "Fix needed", tone: "warn" },
   HUMAN_REVIEW: { label: "A person decides", tone: "warn" },
 };
+
+/** How a checklist item is checked, in words. */
+export const checkedBy = (i: { check: string; target: string; question: string }) =>
+  i.check === "TEST" ? `Test: ${i.target}` : i.check === "BROWSER" ? `Browser, ${i.target}: ${i.question.split("\n").filter(Boolean).join(", ")}` : `Gemini: ${i.question}`;
