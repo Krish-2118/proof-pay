@@ -1,47 +1,18 @@
 /**
- * The full loop against a real Postgres (DATABASE_URL), with simulated Razorpay
- * and saved Gemini answers. It reseeds the demo jobs before and after.
- * Skipped when DATABASE_URL isn't set.
+ * The full loop against a real Postgres (TEST_DATABASE_URL), with simulated
+ * Razorpay and saved Gemini answers. Skipped when TEST_DATABASE_URL isn't set.
  */
-import "dotenv/config";
 import { randomBytes } from "node:crypto";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-
-for (const k of ["RAZORPAY_KEY_ID", "RAZORPAY_KEY_SECRET", "GEMINI_API_KEY", "GITHUB_CHECKS_REPO", "GITHUB_CHECKS_TOKEN"]) delete process.env[k];
+import { describe, expect, it, vi } from "vitest";
+import { openLoop } from "./loop";
 
 describe.skipIf(!process.env.DATABASE_URL)("payment loop", async () => {
-  const { db } = await import("@/server/db");
-  const wf = await import("@/server/workflow");
-  const payments = await import("@/lib/payments");
+  const loop = await openLoop();
+  if (!loop) return;
+  const { db, wf, deadlines, payments, client, freelancer, milestone, get, submit, money } = loop;
   const reviewer = await import("@/lib/reviewer");
   const { contractHash } = await import("@/server/contract-hash");
-  const { seedDemo } = await import("@/server/seed-data");
   const { ORDERING } = await import("@/server/demo/coffee-shop");
-  type User = Awaited<ReturnType<typeof db.user.findUniqueOrThrow>>;
-  let client: User, freelancer: User, reviewerUser: User;
-
-  /** A fresh signed job with one ordering milestone, so every test starts clean. */
-  async function milestone(o: { funded?: boolean } = {}) {
-    const job = await db.job.create({ data: { title: "Test shop", description: "d", status: "AGREED", clientId: client.id, freelancerId: freelancer.id } });
-    const m = await db.milestone.create({
-      data: { jobId: job.id, position: 1, title: "Ordering", amountPaise: 400000, status: "AGREED", testCode: ORDERING.testCode, items: { create: ORDERING.items.map((it, i) => ({ ...it, position: i + 1 })) } },
-    });
-    if (o.funded !== false) await wf.completeSimulatedPayment(client, m.id);
-    return m.id;
-  }
-  const get = (id: string) => db.milestone.findUniqueOrThrow({ where: { id }, include: { ledger: true, disputes: true, submissions: { include: { results: { include: { evidence: true } } } }, decisions: { orderBy: { createdAt: "asc" } } } });
-  const submit = (id: string, key: string) => wf.submitWork(freelancer, id, { kind: "sample", key, note: "" });
-  const money = async (id: string) => Object.fromEntries((await get(id)).ledger.map((l) => [l.type, l.amountPaise]));
-
-  beforeAll(async () => {
-    await seedDemo(db);
-    const u = (email: string) => db.user.findUniqueOrThrow({ where: { email } });
-    [client, freelancer, reviewerUser] = await Promise.all([u("client@proofpay.demo"), u("freelancer@proofpay.demo"), u("reviewer@proofpay.demo")]);
-  });
-  afterAll(async () => {
-    await db.webhookEvent.deleteMany({ where: { id: { startsWith: "evt_test_" } } });
-    await seedDemo(db);
-  });
 
   it("the coffee shop example ends with ₹3,200 paid and ₹800 refunded", async () => {
     const id = await milestone();
@@ -57,9 +28,9 @@ describe.skipIf(!process.env.DATABASE_URL)("payment loop", async () => {
     expect(m.submissions.flatMap((s) => s.results).filter((r) => r.status === "FAIL").every((r) => r.evidence?.summary)).toBe(true);
     expect(await money(id)).toEqual({ HELD: 400000 }); // still inside the 3 days
 
-    await wf.processDeadlines(id);
+    await deadlines.processDeadlines(id);
     expect((await get(id)).status).toBe("CLIENT_REVIEW");
-    await wf.skipWait(client, id);
+    await deadlines.skipWait(client, id);
     expect((await get(id)).status).toBe("SETTLED");
     expect(await money(id)).toEqual({ HELD: 400000, RELEASED: 320000, REFUNDED: 80000 });
   });
@@ -80,11 +51,10 @@ describe.skipIf(!process.env.DATABASE_URL)("payment loop", async () => {
     await submit(id, "broken");
     await submit(id, "mobile-broken");
     const down = vi.spyOn(payments, "refund").mockRejectedValueOnce(new payments.PaymentError("Razorpay is down"));
-    await expect(wf.skipWait(client, id)).rejects.toThrow(/down/);
+    await expect(deadlines.skipWait(client, id)).rejects.toThrow(/down/);
     down.mockRestore();
     expect(await get(id)).toMatchObject({ settledAt: null });
     expect(await money(id)).toEqual({ HELD: 400000, RELEASED: 320000 });
-    await expect(wf.contest(freelancer, id, "Too late now")).rejects.toThrow();
     await wf.retrySettlement(client, id);
     expect(await money(id)).toEqual({ HELD: 400000, RELEASED: 320000, REFUNDED: 80000 });
     expect(await db.paymentCall.count({ where: { milestoneId: id, action: "payout" } })).toBe(1);
@@ -114,7 +84,7 @@ describe.skipIf(!process.env.DATABASE_URL)("payment loop", async () => {
   it("late webhooks can't move a finished refund backwards", async () => {
     const id = await milestone();
     await db.milestone.update({ where: { id }, data: { deadlineAt: new Date(0) } });
-    await wf.processDeadlines(id);
+    await deadlines.processDeadlines(id);
     const refund = (await get(id)).ledger.find((l) => l.type === "REFUNDED")!;
     await wf.handleWebhook(`evt_test_${randomBytes(6).toString("hex")}`, { event: "refund.created", payload: { refund: { entity: { id: refund.razorpayId, status: "pending" } } } });
     expect((await db.ledgerEntry.findUniqueOrThrow({ where: { id: refund.id } })).providerStatus).toBe("processed");
@@ -122,18 +92,18 @@ describe.skipIf(!process.env.DATABASE_URL)("payment loop", async () => {
 
   it("the freelancer never submits: full refund, and nothing can be submitted late", async () => {
     const id = await milestone();
-    await wf.processDeadlines(id);
+    await deadlines.processDeadlines(id);
     expect((await get(id)).status).toBe("FUNDED");
     await db.milestone.update({ where: { id }, data: { deadlineAt: new Date(Date.now() - 1000) } });
     await expect(submit(id, "complete")).rejects.toThrow(/deadline/);
-    await wf.processDeadlines(id);
+    await deadlines.processDeadlines(id);
     expect(await money(id)).toEqual({ HELD: 400000, REFUNDED: 400000 });
   });
 
   it("the deadline passes during the fix round: round 1 decides", async () => {
     const id = await milestone();
     await submit(id, "mobile-broken");
-    await wf.skipWait(client, id);
+    await deadlines.skipWait(client, id);
     expect(await get(id)).toMatchObject({ status: "CLIENT_REVIEW", decisions: [{ action: "FIX_NEEDED" }, { action: "PARTIAL", releasePaise: 320000, refundPaise: 80000 }] });
   });
 
@@ -155,20 +125,6 @@ describe.skipIf(!process.env.DATABASE_URL)("payment loop", async () => {
     const m = await get(id);
     expect(m.decisions.at(-1)).toMatchObject({ action: "RELEASE" });
     expect(m.submissions.flatMap((s) => s.results).some((r) => r.evidence?.summary.startsWith("Passed in round 1"))).toBe(true);
-  });
-
-  it("contesting pauses the payment until a reviewer sets the amounts with a reason", async () => {
-    const id = await milestone();
-    await submit(id, "complete");
-    await wf.contest(client, id, "The menu prices are wrong");
-    await wf.processDeadlines(id, new Date(Date.now() + 30 * 86_400_000));
-    expect((await get(id)).status).toBe("HUMAN_REVIEW");
-    await expect(wf.resolveReview(client, id, 0, "I want it all back")).rejects.toThrow(/reviewer/);
-    await expect(wf.resolveReview(reviewerUser, id, 300000, "ok")).rejects.toThrow(/reason/);
-    await expect(wf.resolveReview(reviewerUser, id, 400001, "More than is held here")).rejects.toThrow(/between/);
-    await wf.resolveReview(reviewerUser, id, 300000, "Two prices were wrong, so a quarter goes back.");
-    expect(await money(id)).toEqual({ HELD: 400000, RELEASED: 300000, REFUNDED: 100000 });
-    expect((await get(id)).disputes[0]).toMatchObject({ status: "RESOLVED", resolvedById: reviewerUser.id });
   });
 
   it("only the right people can act", async () => {

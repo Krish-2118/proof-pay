@@ -8,10 +8,11 @@ Example: a ₹4,000 "ordering" milestone for a coffee shop website.
 
 1. **Agree.** Gemini drafts a checklist. Client and freelancer edit it, both approve, and it locks.
 2. **Hold.** The client pays ₹4,000 for this milestone only. ProofPay records it as held.
-3. **Submit.** The freelancer submits one exact GitHub commit. Progress is the share of checklist items passing.
-4. **Check.** Tests run first. Gemini answers only the agreed questions that tests can't cover.
-5. **Fix.** Failed items go back to the freelancer once, with the evidence.
-6. **Settle.** Money is released in full, in part, or refunded, and the page shows why.
+3. **Share.** The freelancer can share each item as it gets done, and the client says what they think.
+4. **Submit.** The freelancer submits one exact GitHub commit. Progress is the share of checklist items passing.
+5. **Check.** Tests run first. Gemini answers only the agreed questions that tests can't cover.
+6. **Fix.** Failed items go back to the freelancer once, with the evidence.
+7. **Settle.** Money is released in full, in part, or refunded, and the page shows why.
 
 | Checklist item | Required | Checked by | Worth |
 | --- | --- | --- | --- |
@@ -32,11 +33,29 @@ If only mobile still fails after the fix round, the freelancer gets ₹3,200 and
 | A required item fails in round 2 | A person decides |
 | Gemini says fail in round 2, or is unsure | A person decides |
 | A fail has no evidence | It counts as unsure, so a person decides |
-| Client or freelancer contests | Payment pauses and a person decides |
+| Client or freelancer contests | Payment pauses and a person decides only the contested items |
+| A serious problem is reported, such as a leaked password | A person can change every item |
+| The reviewer misses the deadline on a claim | The original decision stands |
+| The rules had no decision, or the problem is serious | It waits for a person, however long that takes |
 | Client goes silent | Money for passed items is released after the 3 days |
 | Freelancer never submits | Full refund after the deadline |
 
 **Three rules never bend:** AI alone never takes money away, every deduction shows its evidence, and a milestone is settled only once.
+
+### Claims
+
+- **One claim per side**, within the 3 days. It can cover any number of items. Each item needs a reason and proof.
+- **You can claim only what went against you:** the client items being paid, the freelancer items being refunded.
+- **The other side gets 2 days to reply**, and can add its own claim. When every claim has a reply, or that time is over, the reviewer has 3 days.
+- **Gemini suggests, a person decides.** For each contested item it suggests pay, split or refund, and must quote the case. An invented quote means no suggestion.
+- **The reviewer sets an amount per contested item** and writes one reason. Every other item keeps its result. This lives in `lib/claims.ts`, which is pure like `decide.ts`.
+- **Something not on the checklist** is a paid change request, not a reason to pay less.
+
+### Progress, item by item
+
+- The freelancer shares a commit, a demo link or both for one item. Only the agreed tests run, never Gemini. It uses no round and moves no money.
+- The client sees plain words and a demo link, never code, and picks **Looks good**, **Needs a change** or **Ask a question**.
+- **"Looks good" is final for that exact commit.** If the same commit is submitted, the client can't contest that item. A demo link without a commit isn't binding, because the page behind it can change.
 
 This function makes the decision. It never calls Gemini, Razorpay or the database, which makes it easy to test and explain. Call it when checks finish or a deadline passes.
 
@@ -131,6 +150,7 @@ Asked to "review this code", an LLM always finds something, so the review never 
 5. **Two rounds at most.** Then a person decides.
 6. **Submitted code is untrusted.** The prompt says to ignore instructions inside it. A failed test always beats Gemini.
 7. **Serious surprises go to a person.** A leaked API key, for example, isn't an automatic fail.
+8. **Suggestions to the reviewer are advice.** Nothing in the code can turn one into a payment.
 
 Free tier setup:
 
@@ -151,7 +171,7 @@ Free tier setup:
 | Login | Three demo users: client, freelancer and reviewer |
 | Hosting | Render or Vercel |
 
-**Main tables:** Job, Milestone, ChecklistItem, Approval, Payment, LedgerEntry, Submission, CheckResult, Evidence, Decision, Dispute, WebhookEvent.
+**Main tables:** Job, Milestone, ChecklistItem, Approval, Payment, LedgerEntry, Submission, CheckResult, Evidence, Decision, Dispute, ClaimItem, Suggestion, ItemUpdate, ItemFeedback, WebhookEvent.
 
 **Milestone states:** DRAFT → AGREED → FUNDED → CHECKING → FIX_NEEDED, CLIENT_REVIEW or HUMAN_REVIEW → SETTLED.
 
@@ -294,6 +314,7 @@ Read CLAUDE.md. Plan first. Build lib/reviewer.ts. For one checklist question, s
 | Gemini hits its free limit during a demo | Show the saved answers from the prepared demo job |
 | Submitted code fakes its own test results | List it as a known limit; a person can review and contest |
 | Claude Code writes code you can't explain | Read every change to `decide.ts` and `payments.ts` before committing |
+| Someone makes a false claim | Each claim needs proof, covers only its own items, and can be made once; the other side replies |
 | The build runs late | Use the cut list and protect the payment loop |
 
 ## Questions to answer before it goes on the CV
@@ -302,6 +323,7 @@ Read CLAUDE.md. Plan first. Build lib/reviewer.ts. For one checklist question, s
 - What happens if a webhook arrives twice, or never arrives?
 - Why can't Gemini block or release a payment by itself?
 - How do you stop a freelancer tricking the reviewer?
+- What happens if a client contests good work just to avoid paying?
 - What would change before real money could be used?
 
 ## Hackathons

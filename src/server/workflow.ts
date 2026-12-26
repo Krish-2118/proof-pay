@@ -8,6 +8,7 @@ import * as payments from "@/lib/payments";
 import { RetryLater, answerQuestion, draftChecklist, scopeCheck } from "@/lib/reviewer";
 import { SignableMilestoneSchema, milestoneTotal, scaleToTotal, targetFiles, type DraftMilestone } from "./contract-types";
 import { contractHash } from "./contract-hash";
+import { DAY, WorkflowError, fail, jobFor, milestoneFor } from "./access";
 import * as github from "./checks/github";
 import { runSample } from "./checks/sample-runner";
 import type { TestRun } from "./checks/types";
@@ -19,49 +20,21 @@ import { COFFEE_TESTS, SAMPLES } from "./demo/coffee-shop";
  *   DRAFT > AGREED > FUNDED > CHECKING > FIX_NEEDED | CLIENT_REVIEW | HUMAN_REVIEW > SETTLED
  *
  * lib/decide.ts decides, lib/payments.ts moves money, and this file connects
- * them. Every state change is a conditional update ("only if it's still in the
+ * them. claims.ts handles HUMAN_REVIEW, and deadlines.ts whatever time makes due. Every state change is a conditional update ("only if it's still in the
  * state I expect"), so two requests at once can't both win.
  */
 
-export class WorkflowError extends Error {}
-function fail(message: string): never {
-  throw new WorkflowError(message);
-}
+export { WorkflowError, partyOf } from "./access";
 
-const DAY = 86_400_000;
 export const REVIEW_DAYS = 3;
+/** How long each side has to claim or reply once a person has to decide. */
+export const REPLY_DAYS = 2;
 export const MAX_ROUNDS = 2;
 /** After this long, missing results count as unsure and a person decides. */
 const CHECKS_GIVE_UP_MS = 30 * 60_000;
 const LEASE_MS = 60_000;
 /** Longer than the lease: files, a run and several Gemini answers can all be slow. */
 const COLLECT_LEASE_MS = 5 * 60_000;
-
-/* ---------------- Permissions ---------------- */
-
-type Party = "CLIENT" | "FREELANCER" | "REVIEWER";
-
-export function partyOf(job: { clientId: string; freelancerId: string }, user: SessionUser): Party | null {
-  if (user.id === job.clientId) return "CLIENT";
-  if (user.id === job.freelancerId) return "FREELANCER";
-  return user.role === "REVIEWER" ? "REVIEWER" : null;
-}
-
-function assertParty(job: { clientId: string; freelancerId: string }, user: SessionUser, allowed: Party[]) {
-  const party = partyOf(job, user);
-  if (!party || !allowed.includes(party)) fail("You are not allowed to do that here");
-  return party;
-}
-
-async function jobFor(jobId: string, user: SessionUser, allowed: Party[]) {
-  const job = (await db.job.findUnique({ where: { id: jobId } })) ?? fail("Job not found");
-  return { job, party: assertParty(job, user, allowed) };
-}
-
-async function milestoneFor(milestoneId: string, user: SessionUser, allowed: Party[]) {
-  const milestone = (await db.milestone.findUnique({ where: { id: milestoneId }, include: { job: true } })) ?? fail("Milestone not found");
-  return { milestone, party: assertParty(milestone.job, user, allowed) };
-}
 
 /* ---------------- 1. Agree ---------------- */
 
@@ -283,7 +256,7 @@ async function getTestRun(s: Submission, testCode: string): Promise<TestRun | "r
   return run;
 }
 
-function testResult(item: { id: string; target: string }, run: TestRun | null): ItemResult {
+export function testResult(item: { id: string; target: string }, run: TestRun | null): ItemResult {
   const r = run?.results.find((x) => x.name === item.target);
   if (r?.passed) return { itemId: item.id, status: "PASS", evidence: { kind: "test_output", summary: `${item.target} passed in ${r.ms} ms` } };
   if (r) return { itemId: item.id, status: "FAIL", evidence: { kind: "test_output", summary: `${item.target} failed`, detail: r.error ?? "", location: r.location ?? "" } };
@@ -291,15 +264,16 @@ function testResult(item: { id: string; target: string }, run: TestRun | null): 
   return { itemId: item.id, status: "UNSURE", evidence: { kind: "test_output", summary: run ? `${item.target} is missing from the results` : "The checks finished without usable results" } };
 }
 
+/** Reads named files at the submitted commit. Missing ones are left out. */
+export async function submittedFiles(s: Pick<Submission, "source" | "commitSha" | "repoUrl">, wanted: string[]): Promise<Record<string, string>> {
+  if (s.source !== "sample") return github.fetchFiles(s.repoUrl.replace("https://github.com/", ""), s.commitSha, wanted);
+  const all = SAMPLES.find((x) => x.commitSha === s.commitSha)?.files ?? {};
+  return Object.fromEntries(wanted.filter((f) => Object.hasOwn(all, f)).map((f) => [f, all[f]]));
+}
+
 async function aiResult(s: Submission, item: { id: string; question: string; target: string }): Promise<ItemResult> {
   const wanted = targetFiles(item.target);
-  let files: Record<string, string>;
-  if (s.source === "sample") {
-    const all = SAMPLES.find((x) => x.commitSha === s.commitSha)?.files ?? {};
-    files = Object.fromEntries(wanted.filter((f) => Object.hasOwn(all, f)).map((f) => [f, all[f]]));
-  } else {
-    files = await github.fetchFiles(s.repoUrl.replace("https://github.com/", ""), s.commitSha, wanted);
-  }
+  const files = await submittedFiles(s, wanted);
   // Whether a file exists is a fact, so Gemini isn't asked.
   if (Object.keys(files).length === 0) return { itemId: item.id, status: "FAIL", evidence: { kind: "file_check", summary: `${wanted.join(", ")} isn't in the submission` } };
   const a = await answerQuestion(item, s.commitSha, files);
@@ -382,8 +356,14 @@ export async function collectChecks(submissionId: string, now = new Date()): Pro
 
 /* ---------------- 5. Decide ---------------- */
 
+/** Both sides get time to be heard, then the reviewer gets time to decide. */
+export const reviewClock = (now: Date, notBefore?: Date | null) => {
+  const replyUntil = new Date(Math.max(now.getTime() + REPLY_DAYS * DAY, notBefore?.getTime() ?? 0));
+  return { replyUntil, reviewDueAt: new Date(replyUntil.getTime() + REVIEW_DAYS * DAY) };
+};
+
 /** Gathers the facts, asks decide(), saves the Decision and moves the milestone. */
-async function decideMilestone(milestoneId: string, p: { from: MilestoneStatus; now?: Date; contested?: { by: SessionUser; reason: string } }) {
+export async function decideMilestone(milestoneId: string, p: { from: MilestoneStatus; now?: Date }) {
   const now = p.now ?? new Date();
   const m = await db.milestone.findUniqueOrThrow({ where: { id: milestoneId }, include: { items: { orderBy: { position: "asc" } }, submissions: { orderBy: { round: "desc" }, take: 1, include: { results: { include: { evidence: true } } } } } });
   const s = m.submissions[0];
@@ -393,12 +373,12 @@ async function decideMilestone(milestoneId: string, p: { from: MilestoneStatus; 
     round: s?.round ?? 0,
     submitted: Boolean(s),
     deadlinePassed: Boolean(m.deadlineAt && m.deadlineAt <= now),
-    contested: Boolean(p.contested),
+    contested: false, // claims.ts handles a contested decision
   });
-  const reason = p.contested ? `Contested by ${p.contested.by.name}: ${p.contested.reason}` : explain(verdict, m.items, s);
+  const reason = explain(verdict, m.items, s);
   const next: Partial<Record<Verdict["action"], Prisma.MilestoneUpdateManyMutationInput>> = {
     FIX_NEEDED: { status: "FIX_NEEDED" },
-    HUMAN_REVIEW: { status: "HUMAN_REVIEW" },
+    HUMAN_REVIEW: { status: "HUMAN_REVIEW", ...reviewClock(now) },
     RELEASE: { status: "CLIENT_REVIEW", reviewEndsAt: new Date(now.getTime() + REVIEW_DAYS * DAY) },
     PARTIAL: { status: "CLIENT_REVIEW", reviewEndsAt: new Date(now.getTime() + REVIEW_DAYS * DAY) },
   };
@@ -407,7 +387,7 @@ async function decideMilestone(milestoneId: string, p: { from: MilestoneStatus; 
     // Money hasn't started moving and nothing changed since we looked. A refund stays put; settle() claims it.
     const moved = await tx.milestone.updateMany({ where: { id: milestoneId, status: p.from, settleStartedAt: null }, data: next[verdict.action] ?? { status: p.from } });
     if (moved.count !== 1) fail("This milestone has already moved on. Reload the page.");
-    if (verdict.action === "HUMAN_REVIEW") await tx.dispute.create({ data: { milestoneId, openedById: p.contested?.by.id, reason: p.contested?.reason ?? reason } });
+    if (verdict.action === "HUMAN_REVIEW") await tx.dispute.create({ data: { milestoneId, reason } });
     return tx.decision.create({
       data: { milestoneId, submissionId: s?.id, action: verdict.action, releasePaise: verdict.release, refundPaise: verdict.refund, itemIds: verdict.items, reason, decidedBy: "rules" },
     });
@@ -423,39 +403,6 @@ function explain(v: Verdict, items: { id: string; text: string; amountPaise: num
   if (v.action === "FIX_NEEDED") return `Failed in round ${s?.round ?? 1}: ${list}. No money moves; one fix round is left.`;
   if (v.action === "PARTIAL") return `Passed items are paid. Refunded: ${named.map((i) => `${i.text} (${inr(i.amountPaise)})`).join("; ")}.`;
   return `The rules don't take money away here on their own. Needs a person: ${list}.`;
-}
-
-export async function contest(user: SessionUser, milestoneId: string, reason: string) {
-  const { milestone } = await milestoneFor(milestoneId, user, ["CLIENT", "FREELANCER"]);
-  if (milestone.status !== "CLIENT_REVIEW") fail("Only a decision in its 3-day review can be contested");
-  if (milestone.reviewEndsAt && milestone.reviewEndsAt <= new Date()) fail("The 3 days to contest are over");
-  if (reason.trim().length < 5) fail("Say briefly why you contest this");
-  await decideMilestone(milestoneId, { from: "CLIENT_REVIEW", contested: { by: user, reason: reason.trim().slice(0, 2000) } });
-}
-
-/** A person sets the amounts, with a written reason. Together they must equal what is held. */
-export async function resolveReview(user: SessionUser, milestoneId: string, releasePaise: number, reason: string) {
-  if (user.role !== "REVIEWER") fail("Only a reviewer can decide this");
-  const m = (await db.milestone.findUnique({ where: { id: milestoneId }, include: { submissions: { orderBy: { round: "desc" }, take: 1 } } })) ?? fail("Milestone not found");
-  if (m.status !== "HUMAN_REVIEW") fail("This milestone isn't waiting for a reviewer");
-  if (m.settleStartedAt) fail("A decision is already being settled. Finish that settlement instead.");
-  if (reason.trim().length < 10) fail("Write a reason. Both sides will see it.");
-  const refundPaise = m.amountPaise - releasePaise;
-  if (!Number.isInteger(releasePaise) || releasePaise < 0 || refundPaise < 0) fail(`The release must be between ₹0 and ${inr(m.amountPaise)}`);
-  if ([releasePaise, refundPaise].some((x) => x > 0 && x < 100)) fail("Razorpay can't move less than ₹1");
-  const decision = await db.decision.create({
-    data: {
-      milestoneId,
-      submissionId: m.submissions[0]?.id,
-      action: refundPaise === 0 ? "RELEASE" : releasePaise === 0 ? "REFUND" : "PARTIAL",
-      releasePaise,
-      refundPaise,
-      itemIds: [],
-      reason: reason.trim().slice(0, 2000),
-      decidedBy: user.id,
-    },
-  });
-  await settle(milestoneId, decision.id, "HUMAN_REVIEW");
 }
 
 /* ---------------- 6. Settle ---------------- */
@@ -527,55 +474,6 @@ async function maybeCompleteJob(jobId: string) {
   const open = await db.milestone.count({ where: { jobId, status: { not: "SETTLED" } } });
   const drafts = await db.changeOrder.count({ where: { jobId, status: "DRAFT" } });
   if (open === 0 && drafts === 0) await db.job.update({ where: { id: jobId }, data: { status: "COMPLETE" } });
-}
-
-/* ---------------- Deadlines ---------------- */
-
-/** Does whatever time has made due. One stuck milestone never blocks the others. */
-export async function processDeadlines(onlyMilestoneId?: string, now = new Date()) {
-  const due = await db.milestone.findMany({
-    where: {
-      id: onlyMilestoneId,
-      settledAt: null,
-      OR: [
-        { settleStartedAt: { not: null } },
-        { status: { in: ["FUNDED", "FIX_NEEDED"] }, deadlineAt: { lte: now } },
-        { status: "CLIENT_REVIEW", reviewEndsAt: { lte: now } },
-        { status: "CHECKING" },
-      ],
-    },
-    include: { decisions: { orderBy: { createdAt: "desc" }, take: 1 }, submissions: { orderBy: { round: "desc" }, take: 1 } },
-    take: 50,
-  });
-  const done: string[] = [];
-  const errors: { milestoneId: string; error: string }[] = [];
-  for (const m of due) {
-    try {
-      if (m.settleStartedAt) await settle(m.id, null, null);
-      else if (m.status === "CHECKING") {
-        if (!m.submissions[0] || (await collectChecks(m.submissions[0].id, now)) === "waiting") continue;
-      } else if (m.status === "CLIENT_REVIEW") await settle(m.id, m.decisions[0]?.id ?? null, "CLIENT_REVIEW");
-      else await decideMilestone(m.id, { from: m.status, now });
-      done.push(m.id);
-    } catch (e) {
-      errors.push({ milestoneId: m.id, error: (e as Error).message });
-    }
-  }
-  return { done, errors };
-}
-
-export const demoControls = () => process.env.ALLOW_DEMO_RESET !== "false";
-
-/** Demo button: pretend the deadline or the 3-day review has passed, then run the normal job. */
-export async function skipWait(user: SessionUser, milestoneId: string) {
-  if (!demoControls()) fail("Demo controls are off on this server");
-  const { milestone } = await milestoneFor(milestoneId, user, ["CLIENT", "FREELANCER", "REVIEWER"]);
-  const past = new Date(Date.now() - 1000);
-  if (milestone.status === "CLIENT_REVIEW") await db.milestone.updateMany({ where: { id: milestoneId, status: "CLIENT_REVIEW" }, data: { reviewEndsAt: past } });
-  else if (milestone.status === "FUNDED" || milestone.status === "FIX_NEEDED") await db.milestone.updateMany({ where: { id: milestoneId, status: milestone.status }, data: { deadlineAt: past } });
-  else fail("Nothing to skip right now");
-  const { errors } = await processDeadlines(milestoneId);
-  if (errors.length) fail(errors[0].error);
 }
 
 /* ---------------- Change requests ---------------- */

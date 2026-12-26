@@ -2,10 +2,10 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { refreshChecks } from "@/app/actions";
+import { refreshChecks, refreshUpdates } from "@/app/actions";
 
-/** While checks run, ask the server to look for results every 10 seconds. */
-export function ChecksPoller({ milestoneId }: { milestoneId: string }) {
+/** While checks of a submission, or of progress updates, run: ask the server to look for results every 10 seconds. */
+export function ChecksPoller({ milestoneId, updates = false }: { milestoneId: string; updates?: boolean }) {
   const router = useRouter();
   const [error, setError] = useState<string | null>(null);
 
@@ -14,7 +14,7 @@ export function ChecksPoller({ milestoneId }: { milestoneId: string }) {
     let timer: ReturnType<typeof setTimeout>;
     const look = async () => {
       try {
-        const r = await refreshChecks(milestoneId);
+        const r = await (updates ? refreshUpdates : refreshChecks)(milestoneId);
         if (stopped) return;
         setError(r.ok ? null : (r.error ?? "Could not check"));
         router.refresh();
@@ -30,7 +30,7 @@ export function ChecksPoller({ milestoneId }: { milestoneId: string }) {
       stopped = true;
       clearTimeout(timer);
     };
-  }, [milestoneId, router]);
+  }, [milestoneId, router, updates]);
 
   return error ? (
     <p role="alert" className="error" style={{ margin: 0 }}>

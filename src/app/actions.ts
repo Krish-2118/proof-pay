@@ -2,10 +2,15 @@
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
+import { after } from "next/server";
 import { z } from "zod";
 import { clearSession, requireUser, setSession } from "@/server/auth";
 import { db } from "@/server/db";
 import * as wf from "@/server/workflow";
+import * as claims from "@/server/claims";
+import * as progress from "@/server/progress";
+import { skipWait as skip } from "@/server/deadlines";
+import { RetryLater, reviewerEnabled } from "@/lib/reviewer";
 import { SignableMilestoneSchema } from "@/server/contract-types";
 import { GithubError } from "@/server/checks/github";
 import { PaymentError } from "@/lib/payments";
@@ -136,16 +141,66 @@ export async function refreshChecks(milestoneId: string): Promise<ActionResult> 
   });
 }
 
-export async function contest(milestoneId: string, _: ActionResult, form: FormData): Promise<ActionResult> {
+/* ---------- Progress on single items ---------- */
+
+export async function shareUpdate(milestoneId: string, input: unknown): Promise<ActionResult> {
   const user = await requireUser();
-  return run(() => wf.contest(user, milestoneId, String(form.get("reason") ?? "")), await pathsOf(milestoneId));
+  return run(() => progress.shareUpdate(user, milestoneId, progress.UpdateSchema.parse(input)), await pathsOf(milestoneId));
 }
 
-export async function resolveReview(milestoneId: string, _: ActionResult, form: FormData): Promise<ActionResult> {
+export async function giveFeedback(milestoneId: string, updateId: string, kind: unknown, text: string): Promise<ActionResult> {
   const user = await requireUser();
-  const release = String(form.get("release") ?? "").trim();
-  if (!/^\d+(\.\d{1,2})?$/.test(release)) return { ok: false, error: "Enter the release in rupees, for example 3200" };
-  return run(() => wf.resolveReview(user, milestoneId, Math.round(Number(release) * 100), String(form.get("reason") ?? "")), await pathsOf(milestoneId));
+  return run(() => progress.giveFeedback(user, String(updateId), progress.FeedbackSchema.parse({ kind, text })), await pathsOf(milestoneId));
+}
+
+/** Polled while a progress check runs on GitHub. */
+export async function refreshUpdates(milestoneId: string): Promise<ActionResult> {
+  const user = await requireUser();
+  return run(async () => ({ ok: true, data: { state: await progress.refreshUpdates(user, milestoneId) } }));
+}
+
+/* ---------- Claims and reviews ---------- */
+
+/** Gemini's advice is a bonus, so nobody waits for it: it runs once the reply is saved and answered. */
+function suggestLater(milestoneId: string) {
+  after(() =>
+    claims.suggestIfReady(milestoneId).catch((e) => {
+      if (!(e instanceof RetryLater)) console.error("[claims] suggestion failed", e);
+    }),
+  );
+}
+
+export async function fileClaim(milestoneId: string, input: unknown): Promise<ActionResult> {
+  const user = await requireUser();
+  return run(() => claims.fileClaim(user, milestoneId, claims.ClaimSchema.parse(input)), await pathsOf(milestoneId));
+}
+
+export async function replyToClaim(milestoneId: string, disputeId: string, input: unknown): Promise<ActionResult> {
+  const user = await requireUser();
+  return run(async () => {
+    suggestLater(await claims.replyToClaim(user, String(disputeId), claims.ReplySchema.parse(input)));
+  }, await pathsOf(milestoneId));
+}
+
+export async function askForSuggestions(milestoneId: string): Promise<ActionResult> {
+  const user = await requireUser();
+  if (user.role !== "REVIEWER") return { ok: false, error: "Only the reviewer can ask" };
+  if (!reviewerEnabled()) return { ok: false, error: "GEMINI_API_KEY isn't set on this server" };
+  return run(async () => {
+    try {
+      await claims.suggestIfReady(milestoneId);
+    } catch (e) {
+      if (e instanceof RetryLater) return { ok: false, error: "Gemini is busy. Try again in a minute, or decide without it." };
+      throw e;
+    }
+  }, await pathsOf(milestoneId));
+}
+
+const Amounts = z.record(z.string().max(50), z.number().int().min(0));
+
+export async function resolveReview(milestoneId: string, amountsPaise: unknown, reason: string): Promise<ActionResult> {
+  const user = await requireUser();
+  return run(() => claims.resolveReview(user, milestoneId, Amounts.parse(amountsPaise), String(reason)), await pathsOf(milestoneId));
 }
 
 export async function retrySettlement(milestoneId: string): Promise<ActionResult> {
@@ -155,7 +210,10 @@ export async function retrySettlement(milestoneId: string): Promise<ActionResult
 
 export async function skipWait(milestoneId: string): Promise<ActionResult> {
   const user = await requireUser();
-  return run(() => wf.skipWait(user, milestoneId), await pathsOf(milestoneId));
+  return run(async () => {
+    await skip(user, milestoneId);
+    suggestLater(milestoneId);
+  }, await pathsOf(milestoneId));
 }
 
 /* ---------- Change requests ---------- */

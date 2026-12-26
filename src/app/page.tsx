@@ -213,7 +213,7 @@ export default function Landing() {
             </div>
             <div style={{ flex: "1 1 300px", minWidth: 0 }}>
               <p style={{ margin: 0, color: "var(--mute)", maxWidth: "44ch" }}>
-                Either side can contest within 3 days. Required items that fail twice and answers Gemini isn&apos;t sure about also wait for a reviewer, and the money stays held until
+                Either side can contest single items within 3 days, with proof. Required items that fail twice and answers Gemini isn&apos;t sure about also wait for a reviewer, and the money stays held until
                 then.
               </p>
               <div className="mono-xs" style={{ marginTop: 20, display: "grid", gridTemplateColumns: "minmax(0,1fr) auto", gap: "6px 16px", alignItems: "center", padding: "14px 0", borderTop: "1px solid var(--line)", fontSize: 13 }}>

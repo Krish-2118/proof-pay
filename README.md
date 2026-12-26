@@ -8,10 +8,13 @@ The plan and the reasons behind it are in [docs/BUILD_STRATEGY.md](docs/BUILD_ST
 
 1. **Agree.** Gemini drafts a checklist. Client and freelancer edit it, price every item, both approve, and it locks.
 2. **Hold.** The client pays for one milestone. ProofPay records it as held.
-3. **Submit.** The freelancer submits one exact GitHub commit.
-4. **Check.** The agreed tests run in GitHub Actions. Gemini answers only the agreed questions that tests can't cover.
-5. **Fix.** Failed items go back once, with the evidence.
-6. **Settle.** After 3 days to contest, money is released in full, in part, or refunded, and the page shows why.
+3. **Share.** The freelancer shows items as they get done. The client answers "Looks good", "Needs a change" or asks a question, without reading code.
+4. **Submit.** The freelancer submits one exact GitHub commit.
+5. **Check.** The agreed tests run in GitHub Actions. Gemini answers only the agreed questions that tests can't cover.
+6. **Fix.** Failed items go back once, with the evidence.
+7. **Settle.** After 3 days to contest, money is released in full, in part, or refunded, and the page shows why.
+
+**If someone contests,** they pick the items they disagree with and give proof for each. The other side replies, Gemini suggests an outcome, and a person decides only those items. If the reviewer misses the deadline, the original result stands.
 
 ## Run it
 
@@ -33,7 +36,7 @@ npm run dev                               # http://localhost:3000
 3. Submit "Only mobile still fails". The decision is ₹3,200 released and ₹800 refunded, with 3 days to contest.
 4. Click **Skip the wait**. The milestone settles.
 
-The other samples show a full release, a required item failing twice, Gemini saying fail, and an invented quote that becomes "unsure". Contest a decision, then log in as **Riley Reviewer** to set the amounts. To see the full refund, click **Pass the deadline** before submitting anything.
+The other samples show a full release, a required item failing twice, Gemini saying fail, and an invented quote that becomes "unsure". Contest some items, reply as the other side, then log in as **Riley Reviewer** to set an amount for each. To see the full refund, click **Pass the deadline** before submitting anything.
 
 ## Connect the real services
 
@@ -44,7 +47,7 @@ Put keys in `.env.local`. `.env.example` explains each one.
 | Razorpay test keys | `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET` | Payments and refunds are simulated |
 | RazorpayX test mode | `RAZORPAYX_ACCOUNT_NUMBER`, `RAZORPAYX_FUND_ACCOUNT_ID` | Payouts are simulated |
 | Razorpay webhook | `RAZORPAY_WEBHOOK_SECRET`, URL `/api/webhooks/razorpay` | The browser callback still works; status updates don't arrive |
-| Gemini | `GEMINI_API_KEY` | Drafts come from a template; new questions go to a person |
+| Gemini | `GEMINI_API_KEY` | Drafts come from a template; new questions go to a person; reviewers get no suggestions |
 | GitHub checks | `GITHUB_CHECKS_REPO`, `GITHUB_CHECKS_TOKEN` | Only the bundled samples can be submitted |
 | Deadlines | `CRON_SECRET`, and a scheduler calling `POST /api/cron/deadlines` | Deadlines pass only through the demo buttons |
 
@@ -59,7 +62,11 @@ GitHub checks need this repo on GitHub with `.github/workflows/check.yml` on the
 | `src/lib/decide.ts` | The payment rules. Pure: no network, database, AI or dates |
 | `src/lib/payments.ts` | Every Razorpay call, and signature checks |
 | `src/lib/reviewer.ts`, `answers.ts` | Every Gemini call, and the check that its quotes are real |
+| `src/lib/claims.ts` | What a claim opens and what the reviewer may change. Also pure |
 | `src/server/workflow.ts` | Moves a milestone through its states |
+| `src/server/claims.ts` | Claims, replies, suggestions and the reviewer's decision |
+| `src/server/progress.ts` | Progress on single items, and client feedback |
+| `src/server/deadlines.ts` | Whatever time makes due |
 | `src/server/checks/` | Starts GitHub Actions and reads results; runs bundled samples |
 | `checks/harness.cjs`, `.github/workflows/check.yml` | What runs on GitHub's machine |
 
@@ -79,16 +86,28 @@ The signature is checked over the raw body. The event ID is saved in the same tr
 ## Tests
 
 ```bash
-npm run test:unit   # rules, quotes, payments, checks; no database
-npm test            # adds the full loop. It resets the jobs in DATABASE_URL!
+npm run test:unit   # rules, claims, quotes, payments, checks; no database
+npm run test:loop   # the full loop, claims and progress; needs TEST_DATABASE_URL
+npm test            # both
 npm run typecheck
 npm run lint
 ```
+
+The loop tests delete every job in their database, so they use their own and refuse to run on the app's:
+
+```bash
+npx prisma dev --name proofpay-test --detach   # put the URL in .env as TEST_DATABASE_URL
+DATABASE_URL="<that URL>" npm run db:deploy
+```
+
+Run them on their own. That small local database gets several times slower when something else uses the machine.
 
 ## Known limits
 
 - **Login is for demos only.** Three seeded users, no passwords.
 - **Submitted code can fake its own test results**, because it runs in the same process as the tests. A person can review, and the client can contest.
+- **One reviewer, no appeal.** Riley stands in for ProofPay staff, and their decision is final.
+- **Proof is text and links.** ProofPay doesn't store screenshots, so a link can stop working.
 - **Passed stays passed.** Gemini isn't asked again about an item it passed in round 1, so round 2 could break it unnoticed. Tests always rerun in full.
 - **If both the callback and the webhook are lost**, a paid order isn't picked up automatically.
 - **A payout Razorpay later reverses** is shown on the milestone but has to be fixed by hand.

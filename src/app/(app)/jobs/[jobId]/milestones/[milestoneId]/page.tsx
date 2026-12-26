@@ -3,7 +3,9 @@ import { notFound } from "next/navigation";
 import type { Metadata } from "next";
 import { requireUser } from "@/server/auth";
 import { db } from "@/server/db";
-import { demoControls, partyOf, samplesFor } from "@/server/workflow";
+import { partyOf, samplesFor } from "@/server/workflow";
+import { approvedItems, claimOptions, loadReview, needSuggestion, reviewState } from "@/server/claims";
+import { demoControls } from "@/server/deadlines";
 import { githubEnabled } from "@/server/checks/github";
 import { paymentsMode } from "@/lib/payments";
 import { MILESTONE_STATUS, ACTION, dateTime, inr } from "@/lib/format";
@@ -11,9 +13,13 @@ import { RazorpayCheckout } from "@/components/app/RazorpayCheckout";
 import { ChecksPoller } from "@/components/app/ChecksPoller";
 import { SubmitForm } from "@/components/app/SubmitForm";
 import { ActionButton } from "@/components/app/ActionButton";
-import { ContestForm, ReviewForm } from "@/components/app/Forms";
+import { ClaimForm, ReplyForm, ReviewForm } from "@/components/app/ClaimForms";
+import { ClaimList, SuggestionList } from "@/components/app/ClaimList";
+import { ProgressBoard } from "@/components/app/ProgressBoard";
+import { suggestedPay } from "@/lib/claims";
+import { reviewerEnabled } from "@/lib/reviewer";
 import { DecisionTrail } from "@/components/app/DecisionTrail";
-import { completePayment, retrySettlement, simulatePayment, skipWait, startPayment } from "@/app/actions";
+import { askForSuggestions, completePayment, retrySettlement, simulatePayment, skipWait, startPayment } from "@/app/actions";
 
 export const metadata: Metadata = { title: "Milestone" };
 
@@ -25,10 +31,9 @@ export default async function MilestonePage({ params }: PageProps<"/jobs/[jobId]
       where: { id: milestoneId },
       include: {
         job: true,
-        items: { orderBy: { position: "asc" } },
+        items: { orderBy: { position: "asc" }, include: { updates: { orderBy: { createdAt: "desc" }, include: { feedback: { orderBy: { createdAt: "asc" }, include: { user: true } } } } } },
         ledger: { orderBy: { createdAt: "asc" } },
         decisions: { orderBy: { createdAt: "desc" } },
-        disputes: { orderBy: { createdAt: "desc" }, include: { openedBy: true, resolvedBy: true } },
         calls: { orderBy: { createdAt: "asc" } },
         submissions: { orderBy: { round: "desc" }, include: { results: { include: { evidence: true } } } },
       },
@@ -45,12 +50,35 @@ export default async function MilestonePage({ params }: PageProps<"/jobs/[jobId]
   const nameOf = (id: string) => (id === "rules" ? "the payment rules" : (users.find((u) => u.id === id)?.name ?? "a former user"));
   const stuck = Boolean(m.settleStartedAt && !m.settledAt);
   const failed = m.items.filter((i) => latest?.results.some((r) => r.itemId === i.id && r.status === "FAIL"));
-  const passedPaise = m.items.reduce((n, i) => n + (latest?.results.some((r) => r.itemId === i.id && r.status === "PASS") ? i.amountPaise : 0), 0);
   const passedCount = latest?.results.filter((r) => r.status === "PASS").length ?? 0;
   const reversed = m.ledger.filter((l) => ["reversed", "failed", "rejected", "cancelled"].includes(l.providerStatus));
   const used = new Set(m.submissions.map((s) => s.commitSha));
   const samples = samplesFor(m).filter((s) => !used.has(s.commitSha));
   const amount = inr(m.amountPaise);
+
+  // Claims and the review.
+  const review = await loadReview(m.id);
+  const rs = reviewState(review);
+  const underReview = m.status === "CLIENT_REVIEW" || m.status === "HUMAN_REVIEW";
+  const approved = underReview ? await approvedItems(m.id) : new Set<string>();
+  const claim = underReview && party !== "REVIEWER" ? claimOptions(review, party, approved) : null;
+  const claimItems = m.items
+    .filter((i) => claim?.itemIds.includes(i.id))
+    .map((i) => {
+      const status = rs.items.find((x) => x.id === i.id)?.status;
+      const good = i.updates.find((u) => u.feedback.some((f) => f.kind === "LOOKS_GOOD"));
+      return {
+        id: i.id,
+        text: i.text,
+        amountPaise: i.amountPaise,
+        result: status === "PASS" ? "Passed, so it is paid" : status === "FAIL" ? "Failed" : "The checks couldn't tell",
+        approved: party === "CLIENT" && good ? `You said an earlier version${good.commitSha ? ` (${good.commitSha.slice(0, 7)})` : ""} looked good. Say what changed since.` : "",
+      };
+    });
+  const locked = party === "CLIENT" ? m.items.filter((i) => approved.has(i.id)) : [];
+  const toAnswer = party === "REVIEWER" ? undefined : rs.claims.find((d) => d.openedById !== user.id && !d.repliedAt);
+  const showProgress = m.items.some((i) => i.updates.length) || ["FUNDED", "FIX_NEEDED"].includes(m.status);
+  const wantsSuggestions = needSuggestion(review).length > 0;
 
   const heading: Record<string, string> = {
     DRAFT: "The checklist isn't locked yet",
@@ -59,7 +87,7 @@ export default async function MilestonePage({ params }: PageProps<"/jobs/[jobId]
     CHECKING: "Checking the work",
     FIX_NEEDED: party === "FREELANCER" ? "Fix what failed and submit once more" : "Waiting for one fix round",
     CLIENT_REVIEW: "Decided. 3 days to contest",
-    HUMAN_REVIEW: party === "REVIEWER" ? "Decide this case" : "A reviewer is deciding",
+    HUMAN_REVIEW: !rs.ready ? "Under review. Both sides can be heard" : party === "REVIEWER" ? "Decide this case" : "A reviewer is deciding",
     SETTLED: "Settled",
   };
 
@@ -190,8 +218,9 @@ export default async function MilestonePage({ params }: PageProps<"/jobs/[jobId]
             {party !== "REVIEWER" && (
               <details className="disclosure">
                 <summary>Contest this decision</summary>
-                <div style={{ marginTop: 12 }}>
-                  <ContestForm milestoneId={m.id} />
+                <div className="stack" style={{ marginTop: 12 }}>
+                  {claim && !claim.why ? <ClaimForm milestoneId={m.id} items={claimItems} /> : <p className="notice">{claim?.why}</p>}
+                  {locked.length > 0 && <p className="notice">Not listed, because you marked them as good at this exact version: {locked.map((i) => i.text).join(", ")}.</p>}
                 </div>
               </details>
             )}
@@ -200,23 +229,51 @@ export default async function MilestonePage({ params }: PageProps<"/jobs/[jobId]
 
         {!stuck && m.status === "HUMAN_REVIEW" && (
           <>
-            {m.disputes
-              .filter((d) => d.status === "OPEN")
-              .map((d) => (
-                <div key={d.id} className="muted-box">
-                  <div className="mono-xs mute">
-                    {d.openedBy ? `Contested by ${d.openedBy.name}` : "Sent here by the payment rules"} · {dateTime(d.createdAt)}
-                  </div>
-                  <div style={{ marginTop: 4 }}>{d.reason}</div>
-                </div>
-              ))}
-            {party === "REVIEWER" ? (
-              <ReviewForm milestoneId={m.id} heldPaise={m.amountPaise} suggestedPaise={passedPaise} />
-            ) : (
+            <ClaimList disputes={review.disputes.filter((d) => d.status === "OPEN")} items={m.items} />
+            {!rs.ready && m.replyUntil && (
               <p className="notice" style={{ margin: 0 }}>
-                {amount} stays held until then. You&apos;ll see the reviewer&apos;s written reason here.
+                Each side can claim once and reply until {dateTime(m.replyUntil)}. The reviewer decides after that, or as soon as every claim has a reply.
               </p>
             )}
+            {toAnswer && !rs.ready && (
+              <div className="stack" style={{ gap: 10 }}>
+                <h3 className="card-title" style={{ fontSize: 17 }}>
+                  Reply to {toAnswer.openedBy?.name}
+                </h3>
+                <ReplyForm milestoneId={m.id} disputeId={toAnswer.id} serious={toAnswer.serious} items={toAnswer.items.map((c) => ({ itemId: c.itemId, text: m.items.find((i) => i.id === c.itemId)?.text ?? "" }))} />
+              </div>
+            )}
+            {claim && !claim.why && !rs.ready && (
+              <details className="disclosure">
+                <summary>{rs.base ? "Make your own claim" : "Tell the reviewer your side"}</summary>
+                <div style={{ marginTop: 12 }}>
+                  <ClaimForm milestoneId={m.id} items={claimItems} />
+                </div>
+              </details>
+            )}
+            {rs.ready && <SuggestionList items={review.items} />}
+            {party === "REVIEWER" && rs.ready && (
+              <>
+                {wantsSuggestions && reviewerEnabled() && (
+                  <div>
+                    <ActionButton action={askForSuggestions.bind(null, m.id)} className="btn btn-outline btn-sm" pendingLabel="Asking Gemini…">
+                      Ask Gemini for a suggestion
+                    </ActionButton>
+                  </div>
+                )}
+                <ReviewForm
+                  key={review.items.map((i) => i.suggestion?.verdict).join()}
+                  milestoneId={m.id}
+                  rows={rs.items.map((i) => ({ id: i.id, text: i.text ?? "", amountPaise: i.amountPaise, open: rs.scope.open.includes(i.id), pays: rs.scope.pays[i.id], suggested: suggestedPay(review.items.find((x) => x.id === i.id)?.suggestion?.verdict ?? "", i.amountPaise) }))}
+                />
+              </>
+            )}
+            <p className="notice" style={{ margin: 0 }}>
+              {amount} stays held until this is decided.{" "}
+              {m.reviewDueAt && rs.original && !rs.claims.some((d) => d.serious)
+                ? `If the reviewer hasn't decided by ${dateTime(m.reviewDueAt)}, the original result stands: ${inr(rs.original.releasePaise)} to the freelancer and ${inr(rs.original.refundPaise)} to the client.`
+                : "Only a person can settle this one."}
+            </p>
           </>
         )}
 
@@ -231,15 +288,19 @@ export default async function MilestonePage({ params }: PageProps<"/jobs/[jobId]
           </p>
         ))}
 
-        {!stuck && demoControls() && ["FUNDED", "FIX_NEEDED", "CLIENT_REVIEW"].includes(m.status) && (
+        {!stuck && demoControls() && (["FUNDED", "FIX_NEEDED", "CLIENT_REVIEW"].includes(m.status) || (m.status === "HUMAN_REVIEW" && (!rs.ready || (rs.original && !rs.claims.some((d) => d.serious))))) && (
           <div className="muted-box row-between" style={{ alignItems: "center" }}>
-            <span className="notice">Demo: {m.status === "CLIENT_REVIEW" ? "skip the 3-day wait." : "pretend the deadline has passed."}</span>
+            <span className="notice">Demo: {m.status === "CLIENT_REVIEW" ? "skip the 3-day wait." : m.status !== "HUMAN_REVIEW" ? "pretend the deadline has passed." : rs.ready ? "pretend the reviewer missed the deadline." : "pretend the time to reply is over."}</span>
             <ActionButton action={skipWait.bind(null, m.id)} className="btn btn-outline btn-sm" pendingLabel="Skipping…">
-              {m.status === "CLIENT_REVIEW" ? "Skip the wait" : "Pass the deadline"}
+              {m.status === "CLIENT_REVIEW" || (m.status === "HUMAN_REVIEW" && !rs.ready) ? "Skip the wait" : "Pass the deadline"}
             </ActionButton>
           </div>
         )}
       </section>
+
+      {showProgress && (
+        <ProgressBoard milestoneId={m.id} jobId={jobId} items={m.items} side={party} canShare={!stuck && ["FUNDED", "FIX_NEEDED"].includes(m.status)} canRespond={!stuck && ["FUNDED", "FIX_NEEDED", "CHECKING"].includes(m.status)} defaultRepo={latest?.source === "github" ? latest.repoUrl : ""} />
+      )}
 
       {/* ---------- Decision page ---------- */}
       <section aria-labelledby="trail-h" className="stack">
@@ -247,6 +308,16 @@ export default async function MilestonePage({ params }: PageProps<"/jobs/[jobId]
           {m.status === "SETTLED" ? "Why the money went where it went" : "Checklist and evidence"}
         </h2>
         <DecisionTrail milestone={m} submission={latest} decision={decision} ledger={m.ledger} deciderName={decision ? nameOf(decision.decidedBy) : ""} />
+
+        {m.status === "SETTLED" && rs.claims.length > 0 && (
+          <details className="card disclosure">
+            <summary>Claims ({rs.claims.length})</summary>
+            <div className="stack" style={{ marginTop: 12 }}>
+              <ClaimList disputes={rs.claims} items={m.items} />
+              <SuggestionList items={review.items} />
+            </div>
+          </details>
+        )}
 
         {m.submissions.length > 0 && (
           <details className="card disclosure">

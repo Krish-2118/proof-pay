@@ -63,3 +63,27 @@ export function checkAnswer(raw: unknown, files: Record<string, string>, source:
   if (!quoteIsReal(files, a)) return unsure(`Gemini said "${a.status}", but the code it quoted isn't at that place in the file. Counted as unsure.`, a);
   return { ...unsure(a.explanation.slice(0, 600), a), status: a.status === "pass" ? "PASS" : "FAIL" };
 }
+
+/* ---------------- Suggestions for a reviewer ---------------- */
+
+const SuggestionSchema = z.object({
+  verdict: z.enum(["pay", "split", "refund", "unsure"]),
+  quote: z.string(),
+  explanation: z.string(),
+});
+export interface CheckedSuggestion {
+  verdict: "PAY" | "SPLIT" | "REFUND" | "UNSURE";
+  explanation: string;
+  quote: string;
+  source: string;
+}
+
+/** A suggestion counts only if it quotes something that is really in the case. Every doubt becomes UNSURE. */
+export function checkSuggestion(raw: unknown, material: string, source: string): CheckedSuggestion {
+  const parsed = SuggestionSchema.safeParse(raw);
+  if (!parsed.success) return { verdict: "UNSURE", explanation: "The reply wasn't in the agreed format, so there's no suggestion.", quote: "", source };
+  const { verdict, quote, explanation } = parsed.data;
+  const real = squash(quote).replace(/\W/g, "").length >= 3 && squash(material).includes(squash(quote));
+  if (verdict !== "unsure" && !real) return { verdict: "UNSURE", explanation: "Gemini quoted something that isn't in the case, so there's no suggestion.", quote: "", source };
+  return { verdict: verdict.toUpperCase() as CheckedSuggestion["verdict"], explanation: explanation.trim().slice(0, 800) || "No explanation given.", quote: real ? quote.trim().slice(0, 600) : "", source };
+}

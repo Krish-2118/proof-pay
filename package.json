@@ -16,7 +16,8 @@
     "postinstall": "prisma generate",
     "samples:export": "tsx scripts/export-samples.ts",
     "db:seed:if-empty": "tsx prisma/seed.ts --if-empty",
-    "test:unit": "vitest run src test/checks.test.ts test/payments.test.ts"
+    "test:unit": "vitest run --project unit",
+    "test:loop": "vitest run --project loop"
   },
   "dependencies": {
     "@prisma/adapter-pg": "^7.10.1",

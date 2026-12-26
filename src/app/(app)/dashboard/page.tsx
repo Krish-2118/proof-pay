@@ -4,7 +4,7 @@ import { requireUser } from "@/server/auth";
 import { db } from "@/server/db";
 import { JOB_STATUS, MILESTONE_STATUS, inr } from "@/lib/format";
 import { ActionButton } from "@/components/app/ActionButton";
-import { demoControls } from "@/server/workflow";
+import { demoControls } from "@/server/deadlines";
 import { resetDemo } from "@/app/actions";
 
 export const metadata: Metadata = { title: "Jobs" };

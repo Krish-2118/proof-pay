@@ -1,8 +1,8 @@
 "use client";
 
-import { useActionState, useState } from "react";
+import { useActionState } from "react";
 import { useFormStatus } from "react-dom";
-import { contest, createJob, priceChangeOrder, requestChange, resolveReview, type ActionResult } from "@/app/actions";
+import { createJob, priceChangeOrder, requestChange, type ActionResult } from "@/app/actions";
 import { FormMessage } from "./ActionButton";
 
 const initial: ActionResult = { ok: true };
@@ -64,24 +64,6 @@ export function NewJobForm({ freelancers, geminiEnabled }: { freelancers: { id: 
   );
 }
 
-export function ContestForm({ milestoneId }: { milestoneId: string }) {
-  const [state, action] = useActionState(contest.bind(null, milestoneId), initial);
-  return (
-    <form action={action} className="stack" style={{ gap: 10 }}>
-      <label className="field">
-        <span>What is wrong with this decision?</span>
-        <textarea className="textarea" name="reason" required minLength={5} rows={3} placeholder="For example: the prices on the menu page are out of date." />
-      </label>
-      <div className="actions">
-        <Submit pendingLabel="Sending…" className="btn btn-outline">
-          Contest
-        </Submit>
-      </div>
-      <FormMessage state={state} />
-    </form>
-  );
-}
-
 export function ChangeRequestForm({ jobId }: { jobId: string }) {
   const [state, action] = useActionState(requestChange.bind(null, jobId), initial);
   return (
@@ -110,37 +92,6 @@ export function PriceForm({ changeOrderId, jobId, amount }: { changeOrderId: str
         <Submit pendingLabel="Saving…" className="btn btn-outline btn-sm">
           Change price
         </Submit>
-      </div>
-      <FormMessage state={state} />
-    </form>
-  );
-}
-
-/** The reviewer sets the release; the refund is always the rest, so the two add up to what is held. */
-export function ReviewForm({ milestoneId, heldPaise, suggestedPaise }: { milestoneId: string; heldPaise: number; suggestedPaise: number }) {
-  const [state, action] = useActionState(resolveReview.bind(null, milestoneId), initial);
-  const [release, setRelease] = useState(String(suggestedPaise / 100));
-  const held = heldPaise / 100;
-  const refund = Math.round((held - Number(release)) * 100) / 100;
-  const valid = release.trim() !== "" && refund >= 0 && Number(release) >= 0;
-  return (
-    <form action={action} className="stack" style={{ gap: 12 }}>
-      <div className="form-row" style={{ alignItems: "flex-end" }}>
-        <label className="field">
-          <span>Release to the freelancer (₹)</span>
-          <input className="input" name="release" type="number" min={0} max={held} step="0.01" required value={release} onChange={(e) => setRelease(e.target.value)} />
-        </label>
-        <div className="field" aria-live="polite">
-          <span>Refund to the client</span>
-          <strong style={{ padding: "10px 0" }}>{valid ? `₹${refund.toLocaleString("en-IN")}` : "Enter an amount up to what is held"}</strong>
-        </div>
-      </div>
-      <label className="field">
-        <span>Reason (both sides see this)</span>
-        <textarea className="textarea" name="reason" rows={3} required minLength={10} />
-      </label>
-      <div className="actions">
-        <Submit pendingLabel="Settling…">Decide and settle</Submit>
       </div>
       <FormMessage state={state} />
     </form>

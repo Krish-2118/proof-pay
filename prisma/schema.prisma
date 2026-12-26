@@ -74,6 +74,20 @@ enum DisputeStatus {
   RESOLVED
 }
 
+enum FeedbackKind {
+  LOOKS_GOOD // final for that version of the item
+  NEEDS_CHANGE
+  QUESTION
+  ANSWER // the freelancer replies
+}
+
+enum SuggestionVerdict {
+  PAY // the freelancer should be paid for this item
+  SPLIT // half each
+  REFUND // the client should get this item's money back
+  UNSURE
+}
+
 model User {
   id        String   @id @default(cuid())
   email     String   @unique
@@ -81,12 +95,13 @@ model User {
   role      Role
   createdAt DateTime @default(now())
 
-  clientJobs     Job[]        @relation("ClientJobs")
-  freelancerJobs Job[]        @relation("FreelancerJobs")
+  clientJobs     Job[]          @relation("ClientJobs")
+  freelancerJobs Job[]          @relation("FreelancerJobs")
   approvals      Approval[]
   submissions    Submission[]
-  disputesOpened Dispute[]    @relation("DisputeOpenedBy")
-  disputesClosed Dispute[]    @relation("DisputeResolvedBy")
+  disputesOpened Dispute[]      @relation("DisputeOpenedBy")
+  disputesClosed Dispute[]      @relation("DisputeResolvedBy")
+  feedback       ItemFeedback[]
 }
 
 model Job {
@@ -121,6 +136,10 @@ model Milestone {
   deadlineAt      DateTime?
   /// End of the contest window while in CLIENT_REVIEW.
   reviewEndsAt    DateTime?
+  /// While in HUMAN_REVIEW: until when each side can still claim or reply.
+  replyUntil      DateTime?
+  /// While in HUMAN_REVIEW: when the reviewer should have decided.
+  reviewDueAt     DateTime?
   changeOrderId   String?         @unique
   /// Set once, just before the first Razorpay call. After this nobody can contest.
   settleStartedAt DateTime?
@@ -156,8 +175,44 @@ model ChecklistItem {
   question    String    @default("")
   amountPaise Int
 
-  milestone Milestone     @relation(fields: [milestoneId], references: [id], onDelete: Cascade)
-  results   CheckResult[]
+  milestone  Milestone     @relation(fields: [milestoneId], references: [id], onDelete: Cascade)
+  results    CheckResult[]
+  updates    ItemUpdate[]
+  claims     ClaimItem[]
+  suggestion Suggestion?
+}
+
+/// Work in progress on one item: a commit, a demo link, or both. Never affects money.
+model ItemUpdate {
+  id          String        @id @default(cuid())
+  itemId      String
+  note        String        @default("")
+  demoUrl     String        @default("")
+  repoUrl     String        @default("")
+  commitSha   String        @default("")
+  /// GitHub Actions run of the agreed tests, for TEST items with a commit.
+  runId       String?
+  runUrl      String?
+  checkStatus ResultStatus?
+  checkDetail String        @default("")
+  createdAt   DateTime      @default(now())
+
+  item     ChecklistItem  @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  feedback ItemFeedback[]
+
+  @@index([itemId, createdAt])
+}
+
+model ItemFeedback {
+  id        String       @id @default(cuid())
+  updateId  String
+  userId    String
+  kind      FeedbackKind
+  text      String       @default("")
+  createdAt DateTime     @default(now())
+
+  update ItemUpdate @relation(fields: [updateId], references: [id], onDelete: Cascade)
+  user   User       @relation(fields: [userId], references: [id])
 }
 
 /// Who approved the checklist (or a change order), when, and for which exact version.
@@ -349,18 +404,57 @@ model ChangeOrder {
   approvals Approval[]
 }
 
+/// Why a milestone waits for a reviewer. Opened by the payment rules (openedById
+/// is empty) or by one side as its single claim, which can cover many items.
 model Dispute {
   id           String        @id @default(cuid())
   milestoneId  String
   openedById   String?
   reason       String
+  /// A serious problem, such as a leaked password, opens the whole milestone.
+  serious      Boolean       @default(false)
+  proof        String        @default("")
+  link         String        @default("")
+  /// The other side's answer to the serious problem.
+  reply        String        @default("")
+  repliedAt    DateTime?
   status       DisputeStatus @default(OPEN)
   resolution   String?
   resolvedById String?
   createdAt    DateTime      @default(now())
   resolvedAt   DateTime?
 
-  milestone  Milestone @relation(fields: [milestoneId], references: [id], onDelete: Cascade)
-  openedBy   User?     @relation("DisputeOpenedBy", fields: [openedById], references: [id])
-  resolvedBy User?     @relation("DisputeResolvedBy", fields: [resolvedById], references: [id])
+  milestone  Milestone   @relation(fields: [milestoneId], references: [id], onDelete: Cascade)
+  openedBy   User?       @relation("DisputeOpenedBy", fields: [openedById], references: [id])
+  resolvedBy User?       @relation("DisputeResolvedBy", fields: [resolvedById], references: [id])
+  items      ClaimItem[]
+
+  @@unique([milestoneId, openedById])
+}
+
+model ClaimItem {
+  id        String @id @default(cuid())
+  disputeId String
+  itemId    String
+  reason    String
+  proof     String
+  link      String @default("")
+  reply     String @default("")
+
+  dispute Dispute       @relation(fields: [disputeId], references: [id], onDelete: Cascade)
+  item    ChecklistItem @relation(fields: [itemId], references: [id], onDelete: Cascade)
+
+  @@unique([disputeId, itemId])
+}
+
+/// What Gemini suggests for one item under review. Only a person can act on it.
+model Suggestion {
+  itemId      String            @id
+  verdict     SuggestionVerdict
+  explanation String
+  quote       String            @default("")
+  source      String
+  createdAt   DateTime          @default(now())
+
+  item ChecklistItem @relation(fields: [itemId], references: [id], onDelete: Cascade)
 }

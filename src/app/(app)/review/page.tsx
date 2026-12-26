@@ -6,13 +6,16 @@ import { dateTime, inr } from "@/lib/format";
 
 export const metadata: Metadata = { title: "Review queue" };
 
+/** requireUser() has already read the cookie, so this runs per request. */
+const requestTime = async () => new Date();
+
 export default async function ReviewQueue() {
   const user = await requireUser();
   const where = user.role === "REVIEWER" ? {} : { job: { OR: [{ clientId: user.id }, { freelancerId: user.id }] } };
   const [open, recent] = await Promise.all([
     db.milestone.findMany({
       where: { ...where, status: "HUMAN_REVIEW" },
-      include: { job: true, disputes: { where: { status: "OPEN" }, include: { openedBy: true }, orderBy: { createdAt: "asc" } } },
+      include: { job: true, disputes: { where: { status: "OPEN" }, include: { openedBy: true, items: { include: { item: true } } }, orderBy: { createdAt: "asc" } } },
       orderBy: { createdAt: "asc" },
     }),
     db.dispute.findMany({
@@ -22,6 +25,13 @@ export default async function ReviewQueue() {
       take: 10,
     }),
   ]);
+
+  const now = await requestTime();
+  /** Ready once every claim has a reply, or the time to reply is over. */
+  const ready = (m: (typeof open)[number]) => {
+    const claims = m.disputes.filter((d) => d.openedById);
+    return (claims.length > 0 && claims.every((d) => d.repliedAt)) || !m.replyUntil || m.replyUntil <= now;
+  };
 
   return (
     <div className="stack" style={{ gap: 24 }}>
@@ -44,12 +54,16 @@ export default async function ReviewQueue() {
               </h2>
               {m.disputes.map((d) => (
                 <p key={d.id} className="notice" style={{ margin: "8px 0 0" }}>
-                  {d.openedBy ? `Contested by ${d.openedBy.name}` : "Sent here by the payment rules"} · {dateTime(d.createdAt)}: {d.reason}
+                  {d.openedBy ? `Claim by ${d.openedBy.name}` : "Sent here by the payment rules"} · {dateTime(d.createdAt)}: {d.reason}
+                  {d.items.length > 0 && !d.serious && ` (${inr(d.items.reduce((n, c) => n + c.item.amountPaise, 0))} in question)`}
                 </p>
               ))}
             </div>
             <div style={{ textAlign: "right" }}>
               <span className="chip-accent mono-xs">{inr(m.amountPaise)} held</span>
+              <div className="notice" style={{ marginTop: 8 }}>
+                {ready(m) ? (m.reviewDueAt ? `Decide by ${dateTime(m.reviewDueAt)}` : "Ready to decide") : `Replies until ${dateTime(m.replyUntil!)}`}
+              </div>
               <div style={{ marginTop: 10 }}>
                 <Link href={`/jobs/${m.jobId}/milestones/${m.id}`} className="btn btn-sm">
                   {user.role === "REVIEWER" ? "Review" : "View"}
