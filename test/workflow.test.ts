@@ -37,6 +37,31 @@ describe.skipIf(!process.env.DATABASE_URL)("payment loop", async () => {
     expect(await money(id)).toEqual({ HELD: 400000, RELEASED: 320000, REFUNDED: 80000 });
   });
 
+  it("the worst possible reports are shown but change nothing about the money", async () => {
+    const github = await import("@/server/checks/github");
+    const sample = (await import("@/server/demo/coffee-shop")).SAMPLES.find((s) => s.key === "complete")!;
+    Object.assign(process.env, { GITHUB_CHECKS_REPO: "o/checks", GITHUB_CHECKS_TOKEN: "test" });
+    const id = await milestone();
+    const items = (await get(id)).items;
+    vi.spyOn(github, "resolveCommit").mockResolvedValue(sample.commitSha);
+    vi.spyOn(github, "fetchFiles").mockResolvedValue(sample.files);
+    const start = vi.spyOn(github, "startRun").mockResolvedValue({ runId: "7", runUrl: "https://github.com/o/checks/actions/runs/7" });
+    const results = items.filter((i) => i.check !== "AI").map((i) => ({ name: i.check === "TEST" ? i.target : `browser:${i.id}`, passed: true, ms: 1 }));
+    const reports = (["speed", "accessibility", "packages", "code"] as const).map((kind) => ({ kind, status: "LOOK" as const, summary: "As bad as it gets", details: ["Everything"] }));
+    vi.spyOn(github, "fetchRun").mockResolvedValue({ run: { loadError: null, results }, shots: [], reports });
+    try {
+      await wf.submitWork(freelancer, id, { kind: "github", repoUrl: "https://github.com/o/shop", commit: "main", note: "" });
+      expect(start.mock.calls[0][0].reports).toBe(true);
+      const m = await get(id);
+      expect(m).toMatchObject({ status: "CLIENT_REVIEW", submissions: [{ reports }] });
+      expect(m.decisions.at(-1)).toMatchObject({ releasePaise: 400000, refundPaise: 0 });
+    } finally {
+      vi.restoreAllMocks();
+      delete process.env.GITHUB_CHECKS_REPO;
+      delete process.env.GITHUB_CHECKS_TOKEN;
+    }
+  });
+
   it("settling many times at once pays once", async () => {
     const id = await milestone();
     await submit(id, "complete");

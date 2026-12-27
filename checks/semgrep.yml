@@ -1,0 +1,113 @@
+# ProofPay's own rules, kept few so that almost every finding deserves a look.
+# Semgrep's public rules aren't used: their licence limits use inside a service.
+# A finding never shows the matched code, because it could be a real key.
+rules:
+  - id: runs-text-as-code
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: Runs text as code. If a visitor can influence that text, they can run anything.
+    patterns:
+      - pattern-either:
+          - pattern: eval($X)
+          - pattern: new Function(..., $X)
+      - pattern-not: eval("...")
+      - pattern-not: new Function(..., "...")
+
+  - id: shell-command-from-text
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: Builds a shell command from text. A visitor could add a command of their own.
+    pattern-either:
+      - pattern: $CP.exec(`...${$X}...`, ...)
+      - pattern: $CP.exec("..." + $X, ...)
+      - pattern: exec(`...${$X}...`, ...)
+      - pattern: exec("..." + $X, ...)
+      - pattern: execSync(`...${$X}...`, ...)
+      - pattern: execSync("..." + $X, ...)
+      - pattern: $CP.execSync(`...${$X}...`, ...)
+      - pattern: $CP.execSync("..." + $X, ...)
+
+  - id: sql-from-text
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: Builds a database query by joining text. A visitor could change the query.
+    patterns:
+      - pattern-either:
+          - pattern: $DB.$METHOD(`$SQL${$X}...`, ...)
+          - pattern: $DB.$METHOD("$SQL" + $X, ...)
+          - pattern: $DB.$METHOD("$SQL" + $X + $Y, ...)
+      - metavariable-regex:
+          metavariable: $METHOD
+          regex: ^(query|execute|raw|all|get|run|\$queryRawUnsafe|\$executeRawUnsafe)$
+      - metavariable-regex:
+          metavariable: $SQL
+          regex: (?is)^\s*(select|insert|update|delete|drop|alter)\b
+
+  - id: html-from-text
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: Puts text into the page as HTML. If it came from a visitor, it can run scripts.
+    patterns:
+      - pattern-either:
+          - pattern: $EL.innerHTML = $X
+          - pattern: $EL.innerHTML += $X
+          - pattern: $EL.outerHTML = $X
+          - pattern: document.write($X)
+          - pattern: $EL.insertAdjacentHTML($WHERE, $X)
+          - pattern: "<$TAG dangerouslySetInnerHTML={{ __html: $X }} />"
+      - metavariable-pattern:
+          metavariable: $X
+          patterns:
+            - pattern: $ANY
+            - pattern-not: '"..."'
+
+  - id: file-chosen-by-visitor
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: Lets a visitor choose which file is opened. They could ask for a private one.
+    mode: taint
+    pattern-sources:
+      - pattern-either:
+          - pattern: $REQ.query
+          - pattern: $REQ.params
+          - pattern: $REQ.body
+    pattern-sinks:
+      - pattern-either:
+          - pattern: $FS.readFile(...)
+          - pattern: $FS.readFileSync(...)
+          - pattern: $FS.createReadStream(...)
+          - pattern: $RES.sendFile($FILE)
+    pattern-sanitizers:
+      - pattern: path.basename(...)
+
+  - id: weak-hash
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: Uses MD5 or SHA-1, which are broken. Never use them for passwords or signatures.
+    patterns:
+      - pattern: $C.createHash("$ALG")
+      - metavariable-regex:
+          metavariable: $ALG
+          regex: (?i)^(md5|sha-?1)$
+
+  - id: login-secret-in-code
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: The secret that signs logins is written in the code. Anyone who reads it can log in as anybody.
+    pattern-either:
+      - pattern: jwt.sign($DATA, "...", ...)
+      - pattern: jwt.verify($TOKEN, "...", ...)
+
+  - id: certificate-check-off
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: Turns off the check that a server is who it says it is.
+    pattern-either:
+      - pattern: "({ rejectUnauthorized: false })"
+      - pattern: process.env.NODE_TLS_REJECT_UNAUTHORIZED = "0"
+
+  - id: secret-key-in-code
+    languages: [regex]
+    severity: ERROR
+    message: Looks like a real secret key saved in the project. Replace the key, then remove it from the code.
+    pattern-regex: \b(sk_live_[A-Za-z0-9]{16,}|rzp_live_[A-Za-z0-9]{10,}|AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{50,}|AIza[A-Za-z0-9_-]{35}|xox[baprs]-[A-Za-z0-9-]{20,})\b|-----BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-----

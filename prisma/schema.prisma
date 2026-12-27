@@ -327,6 +327,8 @@ model Submission {
   runUrl       String?
   /// Test results once they are fetched, so they are never fetched twice.
   testRun      Json?
+  /// Speed, accessibility and security reports. For people to read; nothing that decides money uses them.
+  reports      Json?
   /// Why checks are still waiting, shown to both sides.
   waitingFor   String    @default("")
   /// Only one request collects results at a time.

@@ -15,7 +15,16 @@ export const BrowserRunSchema = z.object({
 });
 export type BrowserRun = z.infer<typeof BrowserRunSchema>;
 export type Shot = { itemId: string; width: number; image: Uint8Array<ArrayBuffer> };
-export type FinishedRun = { run: TestRun | null; shots: Shot[] };
+
+/** Shape of reports.json: information for people, never a check result. */
+export const ReportsSchema = z.object({
+  reports: z
+    .array(z.object({ kind: z.enum(["speed", "accessibility", "packages", "code"]), status: z.enum(["GOOD", "LOOK", "UNKNOWN"]), summary: z.string().max(300), details: z.array(z.string().max(300)).max(9) }))
+    .max(4),
+});
+export type Report = z.infer<typeof ReportsSchema>["reports"][number];
+
+export type FinishedRun = { run: TestRun | null; shots: Shot[]; reports?: Report[] };
 
 /** Browser results are saved next to the test results, under a name no test can have. */
 export const browserName = (itemId: string) => `browser:${itemId}`;

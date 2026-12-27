@@ -6,7 +6,8 @@
 # shell only through env, never through ${{ }} inside a script.
 #
 # Tests and browser checks use two separate machines. The tests load submitted
-# code, so that code must never sit next to the browser's results.
+# code, so that code must never sit next to the browser's results. The reports
+# get a third machine, so a slow or broken report can't disturb a real check.
 name: Check a submission
 run-name: Check ${{ inputs.submission_id }}
 
@@ -29,6 +30,10 @@ on:
         description: the agreed browser steps as JSON, base64. Empty skips the browser
         required: false
         default: ""
+      reports_page:
+        description: the page the speed and accessibility reports open. Empty skips all reports
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -40,21 +45,21 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Get ProofPay's test harness
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           path: proofpay
           sparse-checkout: checks
           persist-credentials: false
 
       - name: Get the submitted commit
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: ${{ inputs.repo }}
           ref: ${{ inputs.commit }}
           path: submission
           persist-credentials: false
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
 
@@ -73,7 +78,7 @@ jobs:
       - name: Run the tests
         run: node proofpay/checks/harness.cjs submission/.proofpay/milestone.test.cjs results.json
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: results
@@ -87,21 +92,21 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Get ProofPay's browser runner
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           path: proofpay
           sparse-checkout: checks
           persist-credentials: false
 
       - name: Get the submitted commit
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: ${{ inputs.repo }}
           ref: ${{ inputs.commit }}
           path: submission
           persist-credentials: false
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
 
@@ -113,42 +118,67 @@ jobs:
           BROWSER_B64: ${{ inputs.browser_b64 }}
         run: printf '%s' "$BROWSER_B64" | base64 -d > plan.json
 
-      # A project with a start script runs as its own user, which can't read or
-      # change this job's files. Anything else is served as plain files.
       - name: Start the site
         id: site
-        run: |
-          set -o pipefail
-          quote() { sed "s/^/| /"; } # so output from the site can't pose as a GitHub command
-          chmod 750 "$HOME"
-          sudo useradd --create-home site
-          rm -rf submission/.git
-          sudo mv submission /srv/site
-          if ! node -e 'const p = JSON.parse(require("fs").readFileSync("/srv/site/package.json", "utf8")); process.exit(p.scripts && p.scripts.start ? 0 : 1)' 2>/dev/null; then
-            echo "where=--root /srv/site" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          sudo chown -R site:site /srv/site
-          cd /srv/site
-          as_site() { sudo -u site env -i HOME=/home/site PATH="$PATH" CI=true PORT=4173 "$@"; }
-          if [ -f package-lock.json ]; then as_site npm ci --ignore-scripts --no-audit --no-fund 2>&1 | quote; fi
-          as_site npm run build --if-present 2>&1 | quote || echo "::warning::The build failed"
-          as_site npm start > "$RUNNER_TEMP/site.log" 2>&1 &
-          for _ in $(seq 60); do
-            if curl -s -o /dev/null --max-time 2 http://localhost:4173/; then break; fi
-            sleep 1
-          done
-          tail -n 20 "$RUNNER_TEMP/site.log" | quote
-          echo "where=--url http://localhost:4173" >> "$GITHUB_OUTPUT"
+        run: bash proofpay/checks/start-site.sh
 
       - name: Follow the steps in Chrome at three sizes
         env:
           WHERE: ${{ steps.site.outputs.where }}
         run: node proofpay/checks/browser.cjs plan.json browser $WHERE
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: browser
           path: browser
+          if-no-files-found: ignore
+          retention-days: 14
+
+  # Information only. ProofPay shows these reports and never pays or refunds because of them.
+  reports:
+    if: inputs.reports_page != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    continue-on-error: true
+    steps:
+      - name: Get ProofPay's report runner
+        uses: actions/checkout@v7
+        with:
+          path: proofpay
+          sparse-checkout: checks
+          persist-credentials: false
+
+      - name: Get the submitted commit
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ inputs.repo }}
+          ref: ${{ inputs.commit }}
+          path: submission
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: Install Lighthouse and Semgrep
+        run: |
+          npm install --prefix proofpay/checks --no-save --ignore-scripts --no-audit --no-fund lighthouse@13.9.1 &
+          pipx install --quiet semgrep==1.190.0
+          wait $!
+
+      - name: Start the site
+        id: site
+        run: bash proofpay/checks/start-site.sh
+
+      - name: Write the reports
+        env:
+          PAGE: ${{ inputs.reports_page }}
+          WHERE: ${{ steps.site.outputs.where }}
+        run: node proofpay/checks/reports.cjs submission reports.json "$PAGE" $WHERE
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: reports
+          path: reports.json
           if-no-files-found: ignore
           retention-days: 14

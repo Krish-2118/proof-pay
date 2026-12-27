@@ -229,7 +229,7 @@ export async function submitWork(user: SessionUser, milestoneId: string, input: 
 
   if (submission.source === "github") {
     try {
-      if (items.some(needsRun)) await db.submission.update({ where: { id: submission.id }, data: await github.startRun({ submissionId: submission.id, repo, commit: submission.commitSha, testCode: milestone.testCode, items }) });
+      if (items.some(needsRun)) await db.submission.update({ where: { id: submission.id }, data: await github.startRun({ submissionId: submission.id, repo, commit: submission.commitSha, testCode: milestone.testCode, items, reports: true }) });
     } catch (e) {
       // Nothing ran, so this doesn't use up a round.
       await db.$transaction([db.submission.delete({ where: { id: submission.id } }), db.milestone.updateMany({ where: { id: milestoneId, status: "CHECKING" }, data: { status: from } })]);
@@ -263,7 +263,7 @@ async function getTestRun(s: Submission, testCode: string, items: Checkable[]): 
   if (done === "running") return done;
   if (!done?.run) return null;
   // Saved together: once the results are here, the screenshots are never fetched again.
-  await db.$transaction([db.submission.update({ where: { id: s.id }, data: { testRun: done.run as unknown as Prisma.InputJsonValue } }), db.screenshot.createMany({ data: shotsOf(done.shots, items).map((x) => ({ ...x, submissionId: s.id })), skipDuplicates: true })]);
+  await db.$transaction([db.submission.update({ where: { id: s.id }, data: { testRun: done.run as unknown as Prisma.InputJsonValue, ...(done.reports?.length ? { reports: done.reports } : {}) } }), db.screenshot.createMany({ data: shotsOf(done.shots, items).map((x) => ({ ...x, submissionId: s.id })), skipDuplicates: true })]);
   return done.run;
 }
 

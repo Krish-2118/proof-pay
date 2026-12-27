@@ -69,7 +69,8 @@ GitHub checks need this repo on GitHub with `.github/workflows/check.yml` on the
 | `src/server/deadlines.ts` | Whatever time makes due |
 | `src/server/checks/` | Starts GitHub Actions and reads results; runs bundled samples |
 | `src/lib/steps.ts` | The plain steps of a browser check, such as `see "Thank you"` |
-| `checks/harness.cjs`, `checks/browser.cjs`, `.github/workflows/check.yml` | What runs on GitHub's two machines: tests on one, Chrome on the other |
+| `checks/harness.cjs`, `checks/browser.cjs`, `.github/workflows/check.yml` | What runs on GitHub's machines: tests on one, Chrome on another |
+| `checks/reports.cjs`, `checks/semgrep.yml` | Speed, accessibility and security reports on a third machine. Information only |
 
 `DRAFT → AGREED → FUNDED → CHECKING → FIX_NEEDED, CLIENT_REVIEW or HUMAN_REVIEW → SETTLED`
 
@@ -94,6 +95,8 @@ npm run typecheck
 npm run lint
 ```
 
+The Semgrep rules are tested on example code only when `SEMGREP` holds the path of a Semgrep program; otherwise those two tests are skipped.
+
 The loop tests delete every job in their database, so they use their own and refuse to run on the app's:
 
 ```bash
@@ -111,6 +114,7 @@ Run them on their own. That small local database gets several times slower when 
 - **Proof in a claim is text and links.** ProofPay stores only the screenshots it takes itself, so a claim's link can stop working.
 - **A page can hide its overflow.** `overflow: hidden` cuts content off without making the page wider, so the check passes. The screenshot shows it.
 - **Browser checks can start a simple site**, not one that needs a database or secret keys.
+- **Reports are a first look, not an audit.** The code rules cover a few risky JavaScript and TypeScript patterns, packages are read from the main folder's `package-lock.json` without development packages, and Lighthouse opens one page once. Only submitted GitHub commits get reports, not samples or progress updates.
 - **Bundled samples show prepared screenshots**, because the app's server has no browser. After changing a sample, run `npm run samples:shots` on a computer with Chrome.
 - **Passed stays passed.** Gemini isn't asked again about an item it passed in round 1, so round 2 could break it unnoticed. Tests always rerun in full.
 - **If both the callback and the webhook are lost**, a paid order isn't picked up automatically.

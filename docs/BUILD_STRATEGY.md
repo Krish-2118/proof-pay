@@ -126,8 +126,8 @@ Sources: [test keys without KYC](https://razorpay.com/docs/payments/quickstart.m
 | Backend works | API tests | All agreed tests pass |
 | Frontend works | Playwright | It can click through the agreed flow |
 | Fits all screens | Playwright screenshots at 375, 768 and 1440 px | No sideways scrolling, and key buttons are visible |
-| Speed and accessibility | Lighthouse | Agreed scores are met, such as 80 or more |
-| Known vulnerabilities | `npm audit` and Semgrep | No high or critical issues |
+| Speed and accessibility | Lighthouse | Information only: 80 or more is "good" |
+| Known vulnerabilities | `npm audit` and Semgrep | Information only: no high or critical issues is "good" |
 | Matches the design | Gemini, comparing screenshots | The agreed questions are answered yes |
 | Code and README | Gemini | The agreed questions are answered yes |
 
@@ -137,6 +137,12 @@ Sources: [test keys without KYC](https://razorpay.com/docs/payments/quickstart.m
 - **Chrome measures the page, not the page itself.** A script can lie about its own width; Chrome's layout engine can't be told to.
 - **A screenshot of each size is saved in the database.** If a page is too wide, a red line shows where the screen ends. Only the people on that job can open it.
 - **A project with a start script** is started as a separate user and must listen on `PORT`. Anything else is opened as plain files.
+
+**Extra reports never decide money.** Speed, accessibility, package and code reports are shown to both sides, but they aren't in the signed checklist, so `decide()` never sees them. Speed scores also change a little from run to run.
+
+- **A third machine** makes them, so a slow or broken report can't disturb a real check. One that can't be made is shown as "not checked", never as a bad score.
+- **The freelancer's own settings are ignored.** `.npmrc`, `.semgrepignore` and `nosemgrep` comments could hide problems.
+- **ProofPay has its own Semgrep rules** in `checks/semgrep.yml`. The public rules have a licence that limits use inside a service.
 
 Checks run in GitHub Actions on a throwaway machine with a 10-minute limit and no secrets. ProofPay supplies the tests, so a freelancer can't edit them. ProofPay fetches the results itself.
 
@@ -291,7 +297,7 @@ Read CLAUDE.md. Plan first. (1) Add a Contest button that pauses settlement and 
 | --- | --- | --- |
 | Sat 2 Jan | `lib/reviewer.ts`: fixed questions, JSON answers, saved results | An invented quote turns into "unsure" |
 | Sun 3 Jan | Playwright flows and screenshots at three sizes | A page broken on mobile fails with a screenshot |
-| Mon 4 Jan | Lighthouse, `npm audit` and Semgrep | Each shows a clear pass or fail against its limit |
+| Mon 4 Jan | Lighthouse, `npm audit` and Semgrep | Each shows good or worth a look against its limit, as information only |
 | Tue 5 Jan | Gemini accuracy test in Python | You have the wrong-fail and wrong-pass counts |
 | Wed 6 Jan | Improve the main screens and deploy | The demo works in an incognito window |
 | Thu 7 Jan | Two friends try it without help | Their biggest problems are fixed |

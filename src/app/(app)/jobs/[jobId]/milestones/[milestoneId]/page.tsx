@@ -19,6 +19,7 @@ import { ProgressBoard } from "@/components/app/ProgressBoard";
 import { suggestedPay } from "@/lib/claims";
 import { reviewerEnabled } from "@/lib/reviewer";
 import { DecisionTrail } from "@/components/app/DecisionTrail";
+import { Reports } from "@/components/app/Reports";
 import { askForSuggestions, completePayment, retrySettlement, simulatePayment, skipWait, startPayment } from "@/app/actions";
 
 /** Without the image itself: the page only needs the link. */
@@ -311,6 +312,8 @@ export default async function MilestonePage({ params }: PageProps<"/jobs/[jobId]
           {m.status === "SETTLED" ? "Why the money went where it went" : "Checklist and evidence"}
         </h2>
         <DecisionTrail milestone={m} submission={latest} decision={decision} ledger={m.ledger} deciderName={decision ? nameOf(decision.decidedBy) : ""} />
+
+        <Reports saved={latest?.reports} />
 
         {m.status === "SETTLED" && rs.claims.length > 0 && (
           <details className="card disclosure">
