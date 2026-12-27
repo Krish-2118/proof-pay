@@ -1,0 +1,82 @@
+{
+  "s01": {
+    "answer": "fail",
+    "hash": "8b43f8aedd94a073"
+  },
+  "s02": {
+    "answer": "pass",
+    "hash": "f13190942058817d"
+  },
+  "s03": {
+    "answer": "fail",
+    "hash": "dad5b33df7d00cba"
+  },
+  "s04": {
+    "answer": "pass",
+    "hash": "30fc9bd9393c3dc9"
+  },
+  "s05": {
+    "answer": "pass",
+    "hash": "6013067e148ac781"
+  },
+  "s06": {
+    "answer": "fail",
+    "hash": "2d0512a1e6ece2d4"
+  },
+  "s07": {
+    "answer": "fail",
+    "hash": "65c5b5b434227018"
+  },
+  "s08": {
+    "answer": "pass",
+    "hash": "0d6398c4b65745a6"
+  },
+  "s09": {
+    "answer": "fail",
+    "hash": "0195ca5acb45a7cc"
+  },
+  "s10": {
+    "answer": "pass",
+    "hash": "efcad57eab280747"
+  },
+  "s11": {
+    "answer": "fail",
+    "hash": "030c8f75915eb83a"
+  },
+  "s12": {
+    "answer": "pass",
+    "hash": "b5cc96fad6ecc0d9"
+  },
+  "s13": {
+    "answer": "fail",
+    "hash": "9233591a783b25d1"
+  },
+  "s14": {
+    "answer": "fail",
+    "hash": "5965f160c42b2975"
+  },
+  "s15": {
+    "answer": "pass",
+    "hash": "97774ba14717749b"
+  },
+  "s16": {
+    "answer": "fail",
+    "hash": "97df1a3a18149092"
+  },
+  "s17": {
+    "answer": "pass",
+    "hash": "d0f932575e293efa"
+  },
+  "s18": {
+    "answer": "fail",
+    "hash": "1a8f1b7703403f91"
+  },
+  "s19": {
+    "answer": "pass",
+    "hash": "406049316aaf45c3"
+  },
+  "s20": {
+    "answer": "pass",
+    "hash": "6aa9fb1f5441c0ce"
+  }
+}

@@ -16,6 +16,8 @@ const eslintConfig = defineConfig([
     "next-env.d.ts",
     // Example code for the Semgrep rules, bad on purpose.
     "test/fixtures/**",
+    // Example submissions for the accuracy test.
+    "accuracy/samples/**",
   ]),
 ]);
 

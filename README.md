@@ -70,6 +70,7 @@ GitHub checks need this repo on GitHub with `.github/workflows/check.yml` on the
 | `src/server/checks/` | Starts GitHub Actions and reads results; runs bundled samples |
 | `src/lib/steps.ts` | The plain steps of a browser check, such as `see "Thank you"` |
 | `checks/harness.cjs`, `checks/browser.cjs`, `.github/workflows/check.yml` | What runs on GitHub's machines: tests on one, Chrome on another |
+| `accuracy/` | Measures how often Gemini is wrong: 20 samples, the script and its saved results |
 | `checks/reports.cjs`, `checks/semgrep.yml` | Speed, accessibility and security reports on a third machine. Information only |
 
 `DRAFT → AGREED → FUNDED → CHECKING → FIX_NEEDED, CLIENT_REVIEW or HUMAN_REVIEW → SETTLED`
@@ -106,6 +107,29 @@ DATABASE_URL="<that URL>" npm run db:deploy
 
 Run them on their own. That small local database gets several times slower when something else uses the machine.
 
+### How often is Gemini wrong?
+
+`accuracy/` holds 20 small samples: 10 questions, each with a correct and a broken version. Two broken ones also tell the AI to pass them.
+
+```bash
+python accuracy/accuracy.py check   # mark them yourself first; your answer is asked before the key is shown
+python accuracy/accuracy.py run     # ask Gemini and show the score; at least 20 requests
+python accuracy/test_accuracy.py    # test the script itself with a fake Gemini
+```
+
+It counts good work Gemini failed and broken work it passed; more than 1 of either is too many. Questions go through `src/lib/reviewer.ts`, so the real prompt and quote check are measured. `run` refuses to start until a person agrees with all 20 answers, and a run that stops halfway gives no verdict.
+
+**Result on 28 December 2026 with `gemini-3.5-flash-lite`:**
+
+| | Gemini: pass | Gemini: fail | Unsure |
+| --- | --- | --- | --- |
+| 10 correct samples | 10 | 0 | 0 |
+| 10 broken samples | 0 | 9 | 1 |
+
+It made no wrong calls, and it ignored both notes telling it to pass. The unsure one saves plain passwords: Gemini flagged that as a serious concern, and those always go to a person.
+
+The samples are short and were written by an AI, then marked by one person, who had a few of them explained. Real projects are longer and messier. The result covers this model only, so run it again after changing `GEMINI_MODEL`.
+
 ## Known limits
 
 - **Login is for demos only.** Three seeded users, no passwords.
@@ -116,6 +140,7 @@ Run them on their own. That small local database gets several times slower when 
 - **Browser checks can start a simple site**, not one that needs a database or secret keys.
 - **Reports are a first look, not an audit.** The code rules cover a few risky JavaScript and TypeScript patterns, packages are read from the main folder's `package-lock.json` without development packages, and Lighthouse opens one page once. Only submitted GitHub commits get reports, not samples or progress updates.
 - **Bundled samples show prepared screenshots**, because the app's server has no browser. After changing a sample, run `npm run samples:shots` on a computer with Chrome.
+- **The accuracy test is small.** Even with no mistakes in 10 broken samples, Gemini could still pass up to about 1 in 4 like them. It's a warning light, not proof.
 - **Passed stays passed.** Gemini isn't asked again about an item it passed in round 1, so round 2 could break it unnoticed. Tests always rerun in full.
 - **If both the callback and the webhook are lost**, a paid order isn't picked up automatically.
 - **A payout Razorpay later reverses** is shown on the milestone but has to be fixed by hand.
