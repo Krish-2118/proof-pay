@@ -44,9 +44,9 @@ def load_samples(folder=HERE):
     return samples
 
 
-def code_print():
+def code_print(prompt):
     """Changes when the prompt or the quote check changes, so old answers aren't reused."""
-    return fingerprint(*[(ROOT / "src" / "lib" / f).read_text(encoding="utf-8") for f in ("reviewer.ts", "answers.ts")])
+    return fingerprint(prompt, (ROOT / "src" / "lib" / "answers.ts").read_text(encoding="utf-8"))
 
 
 # ---- check: a person marks the samples ----
@@ -100,11 +100,13 @@ def ask_gemini(samples, command=ASK, env=None):
             p.kill()
 
 
-def current_model():
+def current_setup():
+    """The model, and a fingerprint of the prompt around each question."""
     out = subprocess.run([*ASK, "--model"], cwd=ROOT, stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8")
     if out.returncode:
         raise SystemExit(f"Could not start the Node script: {out.stderr.strip()[-500:]}")
-    return json.loads(out.stdout.splitlines()[0])["model"]
+    first = json.loads(out.stdout.splitlines()[0])
+    return first["model"], code_print(first["prompt"])
 
 
 def usable(samples, results, code):
@@ -177,7 +179,7 @@ def main(command):
     if left := len(unchecked(samples, checked)):
         print(f"{left} of {len(samples)} samples still need a person. Run: python accuracy/accuracy.py check")
         return 1
-    model, code = current_model(), code_print()
+    model, code = current_setup()
     path = RESULTS / f"{''.join(c if c.isalnum() or c in '.-' else '_' for c in model)}.json"
     results = {**load(path, {}), "model": model}
     if command == "run":

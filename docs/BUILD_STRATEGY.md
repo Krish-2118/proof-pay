@@ -138,7 +138,7 @@ Sources: [test keys without KYC](https://razorpay.com/docs/payments/quickstart.m
 - **A screenshot of each size is saved in the database.** If a page is too wide, a red line shows where the screen ends. Only the people on that job can open it.
 - **A project with a start script** is started as a separate user and must listen on `PORT`. Anything else is opened as plain files.
 
-**Extra reports never decide money.** Speed, accessibility, package and code reports are shown to both sides, but they aren't in the signed checklist, so `decide()` never sees them. Speed scores also change a little from run to run.
+**Extra reports never decide money.** Speed, accessibility, package and code reports are shown to both sides, but they aren't in the signed checklist, so `decide()` never sees them. Speed scores also change from run to run: the same page once got 100 and 73, because GitHub's machine was slower. Lighthouse therefore runs three times and the middle score counts.
 
 - **A third machine** makes them, so a slow or broken report can't disturb a real check. One that can't be made is shown as "not checked", never as a bad score.
 - **The freelancer's own settings are ignored.** `.npmrc`, `.semgrepignore` and `nosemgrep` comments could hide problems.
@@ -176,13 +176,13 @@ Free tier setup:
 | Layer | Choice |
 | --- | --- |
 | App | Next.js and TypeScript |
-| Database | PostgreSQL on Supabase or Neon, with Prisma |
+| Database | PostgreSQL on Neon, with Prisma |
 | Payments | Razorpay Checkout, Refunds and RazorpayX Payouts, test mode only |
 | AI | Gemini API free tier, with JSON output |
 | Check runner | GitHub Actions |
 | Accuracy test | Python |
 | Login | Three demo users: client, freelancer and reviewer |
-| Hosting | Render or Vercel |
+| Hosting | Vercel; Render as the second choice |
 
 **Main tables:** Job, Milestone, ChecklistItem, Approval, Payment, LedgerEntry, Submission, CheckResult, Evidence, Screenshot, Decision, Dispute, ClaimItem, Suggestion, ItemUpdate, ItemFeedback, WebhookEvent.
 

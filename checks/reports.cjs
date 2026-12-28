@@ -21,6 +21,8 @@ const { serve } = require("./serve.cjs");
 /** Lighthouse scores below this are "worth a look". */
 const GOOD_SCORE = 80;
 const MAX_DETAILS = 8;
+/** GitHub's machines are sometimes slow, which makes a fast page look slow. */
+const TRIES = 3;
 
 const report = (kind, status, summary, details = []) => ({
   kind,
@@ -33,7 +35,15 @@ const count = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /* ---------- Turning each tool's answer into a report ---------- */
 
-function fromLighthouse(lhr, page) {
+/** Of several tries, the one with the middle speed score. A try that failed doesn't count. */
+function middleRun(tries) {
+  const speed = (lhr) => (lhr.runtimeError ? null : (lhr.categories?.performance?.score ?? null));
+  const good = tries.filter((lhr) => speed(lhr) !== null).sort((a, b) => speed(a) - speed(b));
+  const middle = good[Math.floor((good.length - 1) / 2)];
+  return middle ? { lhr: middle, scores: good.map((lhr) => Math.round(speed(lhr) * 100)) } : { lhr: tries[0], scores: [] };
+}
+
+function fromLighthouse(lhr, page, scores = []) {
   const score = (id) => (lhr.runtimeError || typeof lhr.categories?.[id]?.score !== "number" ? null : Math.round(lhr.categories[id].score * 100));
   const make = (kind, id, details) => {
     const s = score(id);
@@ -45,6 +55,7 @@ function fromLighthouse(lhr, page) {
     ["The page is frozen by scripts for", "total-blocking-time"],
     ["Layout shift while loading (0 is best):", "cumulative-layout-shift"],
   ].flatMap(([label, id]) => (shown(id) ? [`${label} ${shown(id)}`] : []));
+  if (scores.length > 1) speed.push(`Speed scores of ${scores.length} tries: ${scores.join(", ")}. The middle one counts.`);
   const problems = (lhr.categories?.accessibility?.auditRefs ?? []).filter((r) => r.weight > 0 && lhr.audits[r.id]?.score === 0).map((r) => lhr.audits[r.id].title);
   return [make("speed", "performance", speed), make("accessibility", "accessibility", problems)];
 }
@@ -105,9 +116,16 @@ async function lighthouseReports(base, wanted) {
   // A pipe, not a port: the submitted site runs on this machine and could connect to a port.
   const browser = await require("puppeteer-core").launch({ channel: "chrome", pipe: true });
   try {
-    const { lhr } = await lighthouse(found.url, { onlyCategories: ["performance", "accessibility"], maxWaitForLoad: 30_000 }, undefined, await browser.newPage());
-    if (new URL(lhr.finalDisplayedUrl).origin !== new URL(base).origin) return ["speed", "accessibility"].map((k) => unknown(k, "The page sends visitors to another site"));
-    return fromLighthouse(lhr, found.page);
+    const tries = [];
+    for (let i = 0; i < TRIES; i++) {
+      const tab = await browser.newPage();
+      const { lhr } = await lighthouse(found.url, { onlyCategories: ["performance", "accessibility"], maxWaitForLoad: 30_000 }, undefined, tab);
+      if (new URL(lhr.finalDisplayedUrl).origin !== new URL(base).origin) return ["speed", "accessibility"].map((k) => unknown(k, "The page sends visitors to another site"));
+      tries.push(lhr);
+      await tab.close();
+    }
+    const { lhr, scores } = middleRun(tries);
+    return fromLighthouse(lhr, found.page, scores);
   } finally {
     await browser.close();
   }
@@ -161,7 +179,7 @@ async function main([folder, out, wanted, kind, where]) {
   }
 }
 
-module.exports = { fromLighthouse, fromAudit, fromSemgrep };
+module.exports = { middleRun, fromLighthouse, fromAudit, fromSemgrep };
 if (require.main === module)
   main(process.argv.slice(2)).catch((e) => {
     console.error(e);

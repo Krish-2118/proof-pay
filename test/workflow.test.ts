@@ -192,6 +192,46 @@ describe.skipIf(!process.env.DATABASE_URL)("payment loop", async () => {
     expect(await db.milestone.findUniqueOrThrow({ where: { changeOrderId: id } })).toMatchObject({ status: "AGREED", amountPaise: 90000, position: 2 });
   });
 
+  it("daily limits: many requests at once can't go over, and a new day starts at zero", async () => {
+    const { limitOf, spend } = await import("@/server/limits");
+    const day = new Date("2001-01-01T12:00:00Z");
+    await db.dailyUsage.deleteMany({ where: { day: { startsWith: "2001-" } } });
+    process.env.DAILY_GITHUB_LIMIT = "5";
+    try {
+      const tries = await Promise.all(Array.from({ length: 12 }, () => spend("github", day)));
+      expect(tries.filter(Boolean)).toHaveLength(5);
+      expect(await spend("github", day)).toBe(false);
+      expect(await spend("gemini", day)).toBe(true); // counted separately
+      expect(await spend("github", new Date("2001-01-02T00:00:00Z"))).toBe(true);
+      for (const odd of ["", "lots", "-1", "1e9"]) {
+        process.env.DAILY_GITHUB_LIMIT = odd;
+        expect(limitOf("github")).toBe(40); // a typo never means "no limit"
+      }
+    } finally {
+      delete process.env.DAILY_GITHUB_LIMIT;
+      await db.dailyUsage.deleteMany({ where: { day: { startsWith: "2001-" } } });
+    }
+  });
+
+  it("at the daily limit nothing is sent, the reason is shown, and the freelancer keeps the round", async () => {
+    const github = await import("@/server/checks/github");
+    Object.assign(process.env, { GITHUB_CHECKS_REPO: "o/checks", GITHUB_CHECKS_TOKEN: "test", DAILY_GITHUB_LIMIT: "0", DAILY_GEMINI_LIMIT: "0" });
+    vi.spyOn(github, "resolveCommit").mockResolvedValue("a".repeat(40));
+    const sent = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("nothing should be sent"));
+    try {
+      const id = await milestone();
+      await expect(wf.submitWork(freelancer, id, { kind: "github", repoUrl: "https://github.com/o/shop", commit: "main", note: "" })).rejects.toThrow(/used up today's GitHub checks.*5:30 am IST.*samples still work/);
+      expect(await get(id)).toMatchObject({ status: "FUNDED", submissions: [] });
+      await expect(reviewer.askGemini({ system: "", user: "", schema: {} })).rejects.toThrow(reviewer.LimitReached);
+      expect(sent).not.toHaveBeenCalled();
+      await submit(id, "complete"); // a bundled sample needs neither
+      expect((await get(id)).status).toBe("CLIENT_REVIEW");
+    } finally {
+      vi.restoreAllMocks();
+      for (const k of ["GITHUB_CHECKS_REPO", "GITHUB_CHECKS_TOKEN", "DAILY_GITHUB_LIMIT", "DAILY_GEMINI_LIMIT"]) delete process.env[k];
+    }
+  });
+
   it("Gemini: same question and commit is asked once, instructions in files stay inside the data, and a busy Gemini saves nothing", async () => {
     const sha = randomBytes(20).toString("hex");
     const q = { question: "Is the password hashed before it is saved?", target: "app.js" };

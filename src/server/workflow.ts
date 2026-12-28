@@ -6,7 +6,7 @@ import { decide, type Decision as Verdict } from "@/lib/decide";
 import { inr } from "@/lib/format";
 import { SIZES } from "@/lib/steps";
 import * as payments from "@/lib/payments";
-import { RetryLater, answerQuestion, draftChecklist, scopeCheck } from "@/lib/reviewer";
+import { LimitReached, RetryLater, answerQuestion, draftChecklist, scopeCheck } from "@/lib/reviewer";
 import { SignableMilestoneSchema, milestoneTotal, scaleToTotal, targetFiles, type DraftMilestone } from "./contract-types";
 import { contractHash } from "./contract-hash";
 import { DAY, WorkflowError, fail, jobFor, milestoneFor } from "./access";
@@ -362,7 +362,7 @@ export async function collectChecks(submissionId: string, now = new Date()): Pro
           results.push(await aiResult(s, item));
         } catch (e) {
           if (!(e instanceof RetryLater || e instanceof github.GithubError)) console.error("[checks] question failed", e);
-          if (!giveUp) return await wait(e instanceof RetryLater ? "Gemini is busy. Asking again shortly" : "The question couldn't be asked yet. Trying again shortly", LEASE_MS);
+          if (!giveUp) return await wait(e instanceof LimitReached ? e.message : e instanceof RetryLater ? "Gemini is busy. Asking again shortly" : "The question couldn't be asked yet. Trying again shortly", LEASE_MS);
           results.push({ itemId: item.id, status: "UNSURE", evidence: { kind: "ai_quote", summary: "Gemini didn't answer in time, so a person has to" } });
         }
       }

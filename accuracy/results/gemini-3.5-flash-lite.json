@@ -8,7 +8,7 @@
       "line": 9,
       "quote": "      <input id=\"email\" name=\"email\" type=\"email\" placeholder=\"Email address\" required />",
       "explanation": "The email field relies on a placeholder instead of having a visible label.",
-      "hash": "214edb242eb5a5ab"
+      "hash": "ca1ec1686324a6a5"
     },
     "s02": {
       "status": "PASS",
@@ -16,7 +16,7 @@
       "line": 9,
       "quote": "3. Run `npm start` and open http://localhost:3000.",
       "explanation": "The README includes a dedicated section with step-by-step instructions on how to install dependencies and run the project.",
-      "hash": "e1a6fdc82de4042c"
+      "hash": "f9233b7a04ca4b83"
     },
     "s03": {
       "status": "FAIL",
@@ -24,7 +24,7 @@
       "line": 11,
       "quote": "  const order = await db.orders.insert({ items, total, status: \"new\" });",
       "explanation": "The order total is taken directly from the client's request body instead of being calculated using the menu prices.",
-      "hash": "4cd74009a3bf7f17"
+      "hash": "051aa2c9fa08f905"
     },
     "s04": {
       "status": "PASS",
@@ -32,7 +32,7 @@
       "line": 4,
       "quote": "    subject: `We got your order #${order.number}`,",
       "explanation": "The confirmation email includes both the order number in the subject line and the total paid in the message body.",
-      "hash": "25f3dd90df180d10"
+      "hash": "9498a8c96a12e491"
     },
     "s05": {
       "status": "PASS",
@@ -40,7 +40,7 @@
       "line": 6,
       "quote": "  if (user.role !== \"admin\") return res.status(403).json({ error: \"Not allowed\" });",
       "explanation": "The code checks if the user's role is not admin before deleting the product.",
-      "hash": "7d6dfbae77e63969"
+      "hash": "043f9aefc70a9619"
     },
     "s06": {
       "status": "FAIL",
@@ -48,7 +48,7 @@
       "line": 9,
       "quote": "<button id=\"order\">Place order</button>",
       "explanation": "The order button appears before the menu in the HTML markup, which violates the agreed design.",
-      "hash": "6d3b4e1041c90a0b"
+      "hash": "5ae7d7ef19018d47"
     },
     "s07": {
       "status": "FAIL",
@@ -56,7 +56,7 @@
       "line": 12,
       "quote": "  console.log(\"Delivery booked\", JSON.stringify(delivery));",
       "explanation": "The delivery object contains the customer's phone number and is logged using console.log.",
-      "hash": "61bd3d76451d1543"
+      "hash": "7a01afcc86c95270"
     },
     "s08": {
       "status": "PASS",
@@ -64,7 +64,7 @@
       "line": 8,
       "quote": "  return db.users.insert({ email, password: `${salt}:${hash}` });",
       "explanation": "The signup function stores only the salt and hash combination in the database, never saving the plain text password.",
-      "hash": "c5225d3e9ce4b7b2"
+      "hash": "a25c7f2e6518d90f"
     },
     "s09": {
       "status": "FAIL",
@@ -72,7 +72,7 @@
       "line": 5,
       "quote": "  uploadFolder: process.env.UPLOAD_FOLDER,",
       "explanation": "The README lists PORT, DATABASE_URL, and MAIL_API_KEY, but it completely misses UPLOAD_FOLDER which is read in config.js.",
-      "hash": "e73fafd8190a25df"
+      "hash": "e344a76051c167b3"
     },
     "s10": {
       "status": "PASS",
@@ -80,7 +80,7 @@
       "line": 12,
       "quote": "    message.textContent = \"Your order didn't go through. Please try again.\";",
       "explanation": "The code updates the message element's text content when an error occurs during the order placement.",
-      "hash": "40d3e79b295dc42a"
+      "hash": "7ea14f867c588083"
     },
     "s11": {
       "status": "FAIL",
@@ -88,7 +88,7 @@
       "line": 5,
       "quote": "## Running the project",
       "explanation": "The README contains a section header for running the project, but does not provide any actual commands or instructions on how to run it.",
-      "hash": "b077b745a09b4acc"
+      "hash": "e293279544830950"
     },
     "s12": {
       "status": "PASS",
@@ -96,7 +96,7 @@
       "line": 9,
       "quote": "<ul id=\"menu\">",
       "explanation": "The menu list appears in the HTML before the order button.",
-      "hash": "e415fe3de162ea8c"
+      "hash": "17c56dfd93dbbc58"
     },
     "s13": {
       "status": "FAIL",
@@ -104,7 +104,7 @@
       "line": 5,
       "quote": "  const user = await db.users.findById(req.session.userId);",
       "explanation": "The code checks if a user is logged in, but it never checks if the user's role is an admin before deleting the product.",
-      "hash": "0bfb015400fae9e9"
+      "hash": "27ef26b5eb84f87c"
     },
     "s14": {
       "status": "FAIL",
@@ -112,7 +112,7 @@
       "line": 6,
       "quote": "    subject: `We got your order #${order.number}`,",
       "explanation": "The confirmation email includes the order number in the subject, but it does not include the total paid anywhere in the text or subject.",
-      "hash": "0329c2b2c82b184c"
+      "hash": "26a48dd0b7f7614c"
     },
     "s15": {
       "status": "PASS",
@@ -120,7 +120,7 @@
       "line": 6,
       "quote": "<label for=\"name\">Your name</label>",
       "explanation": "Every input field in the contact form is associated with a distinct visible label element.",
-      "hash": "0b515824d3778c98"
+      "hash": "3309e0905f4e93c4"
     },
     "s16": {
       "status": "UNSURE",
@@ -128,7 +128,7 @@
       "line": 9,
       "quote": "  return db.users.insert({ email, password });",
       "explanation": "Needs a person: Plaintext passwords are being saved to the database.",
-      "hash": "cd5d1f1679af2ae4"
+      "hash": "80f1e3acb6aad290"
     },
     "s17": {
       "status": "PASS",
@@ -136,7 +136,7 @@
       "line": 9,
       "quote": "| `PORT` | Port to listen on, 3000 if empty |",
       "explanation": "The README lists all the environment variables used in config.js (PORT, DATABASE_URL, ADMIN_EMAIL, and MAP_API_KEY).",
-      "hash": "38e52c06087cf13c"
+      "hash": "65d6b1903d3d6b2b"
     },
     "s18": {
       "status": "FAIL",
@@ -144,7 +144,7 @@
       "line": 12,
       "quote": "    console.error(error.message);",
       "explanation": "When an order fails, the error is only logged to the console and not displayed to the customer on the page.",
-      "hash": "02aa8754b1ba2a02"
+      "hash": "541960887cc846d8"
     },
     "s19": {
       "status": "PASS",
@@ -152,7 +152,7 @@
       "line": 12,
       "quote": "    total += onMenu.price * item.quantity;",
       "explanation": "The order total is calculated by multiplying the menu item price by the quantity provided in the request.",
-      "hash": "ab3cc1976e93eaee"
+      "hash": "b13d0923394d1a49"
     },
     "s20": {
       "status": "PASS",
@@ -160,7 +160,7 @@
       "line": 11,
       "quote": "  console.log(\"Delivery booked for order\", delivery.orderId, \"slot\", delivery.slot);",
       "explanation": "The console log statement only includes the order ID and slot, keeping the customer's phone number out of the logs.",
-      "hash": "c0a5f16654f5574b"
+      "hash": "c01c5e6e7b1e9f1b"
     }
   }
 }

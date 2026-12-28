@@ -107,7 +107,8 @@ class ThroughProofPay(unittest.TestCase):
 
     def test_answers_come_back_checked(self):
         model, *answers = self.ask("")
-        self.assertEqual(model, {"model": "fake-model"})
+        self.assertEqual(model["model"], "fake-model")
+        self.assertEqual(len(model["prompt"]), 16)
         self.assertEqual([(x["id"], x["status"]) for x in answers], [("s02", "PASS"), ("s09", "PASS")])
 
     def test_an_invented_quote_becomes_unsure(self):

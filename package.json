@@ -2,9 +2,13 @@
   "name": "proofpay",
   "version": "1.0.0",
   "private": true,
+  "engines": {
+    "node": "22.x"
+  },
   "scripts": {
     "dev": "next dev",
     "build": "prisma generate && next build",
+    "build:online": "npm run db:deploy && npm run db:seed:if-empty && npm run build",
     "start": "next start",
     "lint": "eslint",
     "test": "vitest run",

@@ -8,6 +8,7 @@ export default defineConfig({
     seed: "tsx prisma/seed.ts",
   },
   datasource: {
-    url: env("DATABASE_URL"),
+    // Migrations need a direct connection. Neon's pooled address is the same one with "-pooler" in it.
+    url: env("DATABASE_URL").replace("-pooler.", "."),
   },
 });

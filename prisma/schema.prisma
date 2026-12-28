@@ -472,6 +472,15 @@ model ClaimItem {
   @@unique([disputeId, itemId])
 }
 
+/// How often the whole site used something that has a daily limit. Not touched by a demo reset.
+model DailyUsage {
+  day   String
+  kind  String
+  count Int
+
+  @@id([day, kind])
+}
+
 /// What Gemini suggests for one item under review. Only a person can act on it.
 model Suggestion {
   itemId      String            @id

@@ -1,6 +1,7 @@
 import "server-only";
 import { z } from "zod";
 import { db } from "@/server/db";
+import { limitMessage, spend } from "@/server/limits";
 import { DraftMilestoneSchema, SignableMilestoneSchema, scaleToTotal, targetFiles, type DraftMilestone } from "@/server/contract-types";
 import { checkAnswer, checkSuggestion, questionHash, type CheckedAnswer, type CheckedSuggestion, type Question } from "./answers";
 import { draftTemplate, scopeTemplate } from "@/server/demo/templates";
@@ -21,6 +22,8 @@ export const reviewerModel = MODEL;
 
 /** Gemini is busy or over its free limit. Ask again later; never guess. */
 export class RetryLater extends Error {}
+/** The site's own daily limit. Its message can be shown to people. */
+export class LimitReached extends RetryLater {}
 
 export interface GeminiRequest {
   system: string;
@@ -29,7 +32,14 @@ export interface GeminiRequest {
 }
 export type AskGemini = (r: GeminiRequest) => Promise<unknown>;
 
-export const askGemini: AskGemini = async ({ system, user, schema }) => {
+/** What the app uses: counts towards the daily limit, then asks. */
+export const askGemini: AskGemini = async (r) => {
+  if (!(await spend("gemini"))) throw new LimitReached(limitMessage("Gemini questions"));
+  return callGemini(r);
+};
+
+/** The request itself, not counted. Only the accuracy test calls this directly: it has no database. */
+export const callGemini: AskGemini = async ({ system, user, schema }) => {
   let res: Response;
   try {
     res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(MODEL())}:generateContent`, {

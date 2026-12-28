@@ -50,6 +50,9 @@ type Checkable = { id: string; check: string; target: string; question: string }
 
 /** Tests, browser checks and reports run as separate jobs on separate machines. A job with nothing to do is skipped. */
 export async function startRun(p: { submissionId: string; repo: string; commit: string; testCode: string; items: Checkable[]; reports?: boolean }) {
+  // Imported here because it needs a database, and the rest of this file is tested without one.
+  const { limitMessage, spend } = await import("../limits");
+  if (!(await spend("github"))) throw new GithubError(`${limitMessage("GitHub checks")} The bundled samples still work.`);
   const b64 = (text: string) => Buffer.from(text).toString("base64");
   const browser = p.items.filter((i) => i.check === "BROWSER").map((i) => ({ id: i.id, page: i.target, steps: parseSteps(i.question).steps }));
   const res = await gh(`/repos/${process.env.GITHUB_CHECKS_REPO}/actions/workflows/check.yml/dispatches`, {

@@ -10,7 +10,7 @@ import * as wf from "@/server/workflow";
 import * as claims from "@/server/claims";
 import * as progress from "@/server/progress";
 import { skipWait as skip } from "@/server/deadlines";
-import { RetryLater, reviewerEnabled } from "@/lib/reviewer";
+import { LimitReached, RetryLater, reviewerEnabled } from "@/lib/reviewer";
 import { SignableMilestoneSchema } from "@/server/contract-types";
 import { GithubError } from "@/server/checks/github";
 import { PaymentError } from "@/lib/payments";
@@ -75,12 +75,13 @@ const NewJob = z.object({
 export async function createJob(_: ActionResult, form: FormData): Promise<ActionResult> {
   const user = await requireUser();
   let jobId = "";
+  let source = "";
   const r = await run(async () => {
     const input = NewJob.parse(Object.fromEntries(form));
-    ({ jobId } = await wf.createJob(user, { title: input.title, description: input.description, budgetPaise: Math.round(input.budget * 100), milestoneCount: input.milestones, freelancerId: input.freelancerId }));
+    ({ jobId, source } = await wf.createJob(user, { title: input.title, description: input.description, budgetPaise: Math.round(input.budget * 100), milestoneCount: input.milestones, freelancerId: input.freelancerId }));
   }, ["/dashboard"]);
   if (!r.ok) return r;
-  redirect(jobPath(jobId) + "?drafted=1");
+  redirect(`${jobPath(jobId)}?drafted=${source}`);
 }
 
 export async function saveContract(jobId: string, milestones: unknown): Promise<ActionResult> {
@@ -190,6 +191,7 @@ export async function askForSuggestions(milestoneId: string): Promise<ActionResu
     try {
       await claims.suggestIfReady(milestoneId);
     } catch (e) {
+      if (e instanceof LimitReached) return { ok: false, error: `${e.message} You can decide without it.` };
       if (e instanceof RetryLater) return { ok: false, error: "Gemini is busy. Try again in a minute, or decide without it." };
       throw e;
     }

@@ -9,8 +9,9 @@ import { describe, expect, it } from "vitest";
 import { readReports } from "@/server/checks/github";
 import { ReportsSchema, type Report } from "@/server/checks/types";
 
-const { fromLighthouse, fromAudit, fromSemgrep } = createRequire(import.meta.url)("../checks/reports.cjs") as {
-  fromLighthouse(lhr: unknown, page: string): Report[];
+const { middleRun, fromLighthouse, fromAudit, fromSemgrep } = createRequire(import.meta.url)("../checks/reports.cjs") as {
+  middleRun(tries: unknown[]): { lhr: unknown; scores: number[] };
+  fromLighthouse(lhr: unknown, page: string, scores?: number[]): Report[];
   fromAudit(json: unknown): Report;
   fromSemgrep(json: unknown): Report;
 };
@@ -26,6 +27,14 @@ describe("reports", () => {
     expect(fromLighthouse(lhr(0.8, 0.79), "/")[1].details).toEqual(["Images have no text"]);
     expect(fromLighthouse(lhr(null, null), "/").map((r) => r.status)).toEqual(["UNKNOWN", "UNKNOWN"]);
     expect(fromLighthouse({ ...lhr(1, 1), runtimeError: { code: "NO_FCP" } }, "/")[0].status).toBe("UNKNOWN");
+  });
+
+  it("one slow try doesn't decide the speed score, and a failed try doesn't count", () => {
+    const [slow, mid, fast] = [lhr(0.73, 1), lhr(0.98, 1), lhr(1, 1)];
+    expect(middleRun([slow, fast, mid])).toEqual({ lhr: mid, scores: [73, 98, 100] });
+    expect(middleRun([lhr(null, 1), fast, slow])).toEqual({ lhr: slow, scores: [73, 100] }); // of two, the lower one
+    expect(middleRun([{ ...fast, runtimeError: { code: "X" } }, lhr(null, 1)]).scores).toEqual([]);
+    expect(fromLighthouse(mid, "/", [73, 98, 100])[0]).toMatchObject({ status: "GOOD", details: expect.arrayContaining(["Speed scores of 3 tries: 73, 98, 100. The middle one counts."]) });
   });
 
   it("only high and critical package problems need a look", () => {

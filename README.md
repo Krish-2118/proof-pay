@@ -55,6 +55,25 @@ Put keys in `.env.local`. `.env.example` explains each one.
 
 GitHub checks need this repo on GitHub with `.github/workflows/check.yml` on the default branch. GitHub uses the workflow on `main`; to try another branch, set `GITHUB_CHECKS_REF`. `npm run samples:export -- <folder>` writes the samples to disk so you can push a good and a broken one as test repos.
 
+## Put it online
+
+The free plans of [Vercel](https://vercel.com) (the site) and [Neon](https://neon.com) (the database) are enough for a demo.
+
+1. **Neon:** create a project in Singapore, the region in `vercel.json`. Copy its connection string. Pooled is fine; migrations switch to the direct address by themselves.
+2. **Vercel:** import this repo and add the settings below for **Production** only.
+3. Deploy. The build updates the database, adds the demo users if it's empty, and builds the site.
+
+| Setting | Value |
+| --- | --- |
+| `DATABASE_URL` | Neon's connection string |
+| `SESSION_SECRET`, `CRON_SECRET` | Two different long random strings: `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"` |
+| Razorpay, Gemini and GitHub keys | The same as in `.env.local`. Test keys only |
+
+- **Only `main` goes online.** Other branches are skipped, because they'd change the same database.
+- **Deadlines are checked every hour.** More often would keep the free database awake and use up its hours.
+- **Daily limits:** 200 Gemini requests and 40 GitHub runs for the whole site, set with `DAILY_GEMINI_LIMIT` and `DAILY_GITHUB_LIMIT`. When one runs out, the page says so and the bundled samples still work.
+- **Render** is the second choice: `render.yaml` works with the same Neon database, but free sites there sleep when nobody visits.
+
 ## Where things are
 
 | File | Job |
@@ -68,6 +87,7 @@ GitHub checks need this repo on GitHub with `.github/workflows/check.yml` on the
 | `src/server/progress.ts` | Progress on single items, and client feedback |
 | `src/server/deadlines.ts` | Whatever time makes due |
 | `src/server/checks/` | Starts GitHub Actions and reads results; runs bundled samples |
+| `src/server/limits.ts` | Daily limits on Gemini and GitHub, so a public demo can't use up the quota |
 | `src/lib/steps.ts` | The plain steps of a browser check, such as `see "Thank you"` |
 | `checks/harness.cjs`, `checks/browser.cjs`, `.github/workflows/check.yml` | What runs on GitHub's machines: tests on one, Chrome on another |
 | `accuracy/` | Measures how often Gemini is wrong: 20 samples, the script and its saved results |
@@ -132,13 +152,13 @@ The samples are short and were written by an AI, then marked by one person, who 
 
 ## Known limits
 
-- **Login is for demos only.** Three seeded users, no passwords.
+- **Login is for demos only.** Three seeded users, no passwords. On a public site every visitor shares the same jobs, and anyone can reset them unless `ALLOW_DEMO_RESET=false`. One visitor can also use up a daily limit for everyone.
 - **Submitted code can fake its own test results**, because it runs in the same process as the tests. Browser checks don't have this problem. A person can review, and the client can contest.
 - **One reviewer, no appeal.** Riley stands in for ProofPay staff, and their decision is final.
 - **Proof in a claim is text and links.** ProofPay stores only the screenshots it takes itself, so a claim's link can stop working.
 - **A page can hide its overflow.** `overflow: hidden` cuts content off without making the page wider, so the check passes. The screenshot shows it.
 - **Browser checks can start a simple site**, not one that needs a database or secret keys.
-- **Reports are a first look, not an audit.** The code rules cover a few risky JavaScript and TypeScript patterns, packages are read from the main folder's `package-lock.json` without development packages, and Lighthouse opens one page once. Only submitted GitHub commits get reports, not samples or progress updates.
+- **Reports are a first look, not an audit.** The code rules cover a few risky JavaScript and TypeScript patterns, packages are read from the main folder's `package-lock.json` without development packages, and Lighthouse opens one page three times and keeps the middle score. Only submitted GitHub commits get reports, not samples or progress updates.
 - **Bundled samples show prepared screenshots**, because the app's server has no browser. After changing a sample, run `npm run samples:shots` on a computer with Chrome.
 - **The accuracy test is small.** Even with no mistakes in 10 broken samples, Gemini could still pass up to about 1 in 4 like them. It's a warning light, not proof.
 - **Passed stays passed.** Gemini isn't asked again about an item it passed in round 1, so round 2 could break it unnoticed. Tests always rerun in full.

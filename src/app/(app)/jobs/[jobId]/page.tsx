@@ -92,7 +92,7 @@ export default async function JobPage({ params, searchParams }: PageProps<"/jobs
           <>
             {drafted && (
               <div className="muted-box notice" role="status">
-                Draft ready. Read every item and test, change what you disagree with, then approve. Any edit clears both approvals.
+                {drafted === "template" ? "Gemini wasn't available, so this draft comes from a built-in template." : "Draft ready."} Read every item and test, change what you disagree with, then approve. Any edit clears both approvals.
               </div>
             )}
             {isParty && <ContractEditor key={hash} jobId={job.id} initial={initial} />}
